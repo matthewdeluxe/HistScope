@@ -14,11 +14,12 @@ internal sealed class CaseContext
     public List<string> Errors { get; } = [];
     private readonly Action<string>? _sink;
 
-    public CaseContext(string outDir, string caseId, Action<string>? sink)
+    /// <param name="group">Folder that groups collections (the case ID, or the employee's name).</param>
+    public CaseContext(string outDir, string group, DateTime startedLocal, Action<string>? sink)
     {
         _sink = sink;
-        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", Util.Inv);
-        Dir = Path.GetFullPath(Path.Combine(outDir, Util.SafeName(caseId), $"collection-{stamp}"));
+        var stamp = startedLocal.ToString("yyyyMMdd-HHmmss", Util.Inv);
+        Dir = Path.GetFullPath(Path.Combine(outDir, Util.SafeFolder(group), $"collection-{stamp}"));
         if (Directory.Exists(Dir)) throw new HistScopeException($"Collection folder already exists: {Dir}");
         Evidence = Path.Combine(Dir, "evidence");
         Working = Path.Combine(Dir, "_working");

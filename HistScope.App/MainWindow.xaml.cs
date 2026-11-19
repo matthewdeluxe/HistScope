@@ -152,9 +152,8 @@ public sealed partial class MainWindow : Window
                 break;
         }
 
-        foreach (var (box, name) in new[] { (CaseBox, "Case / matter ID"), (ExaminerBox, "Examiner"), (AuthBox, "Authorized by") })
+        foreach (var (box, name) in new[] { (SubjectBox, "Employee under review"), (ExaminerBox, "Examiner"), (AuthBox, "Authorized by") })
             if (string.IsNullOrWhiteSpace(box.Text)) { error = $"{name} is required."; return null; }
-        o.CaseId = CaseBox.Text.Trim();
         o.Examiner = ExaminerBox.Text.Trim();
         o.Authorization = AuthBox.Text.Trim();
         o.Subject = SubjectBox.Text.Trim();
@@ -202,7 +201,7 @@ public sealed partial class MainWindow : Window
             var warn = result.Errors.Count > 0;
             ShowStatus(warn ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
                 warn ? "Collection complete, with warnings" : "Collection complete",
-                $"{result.Visits:N0} visits and {result.Downloads:N0} downloads in scope" +
+                $"Reference {result.Reference}. {result.Visits:N0} visits and {result.Downloads:N0} downloads in scope" +
                 (result.Withheld > 0 ? $"; {result.Withheld:N0} withheld by privacy rules" : "") +
                 (warn ? $". {result.Errors.Count} warning(s) are listed in the report." : "."));
             ResultButtons.Visibility = Visibility.Visible;

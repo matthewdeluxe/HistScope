@@ -54,6 +54,14 @@ internal static class Util
         return r.Length == 0 ? "x" : r;
     }
 
+    /// <summary>A readable folder name: keeps spaces and most punctuation, replaces only what Windows forbids.</summary>
+    public static string SafeFolder(string s)
+    {
+        var bad = Path.GetInvalidFileNameChars();
+        var r = new string(s.Select(c => bad.Contains(c) ? '_' : c).ToArray()).Trim().TrimEnd('.');
+        return r.Length == 0 ? "Unnamed" : r;
+    }
+
     public static string Sha256File(string path)
     {
         using var f = OpenShared(path);

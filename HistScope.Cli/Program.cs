@@ -8,8 +8,8 @@ Console.OutputEncoding = Encoding.UTF8;
 const string Usage = """
 usage: histscope [--computer NAME | --root PATH] (--user A,B | --all-users)
                  (--days N | --all-history | --from DATE [--to DATE])
-                 --case ID --examiner NAME --authorization TEXT
-                 [--subject NAME] [--purpose TEXT] [--terms A,B] [--exclude-domains A,B|@file] [--out DIR]
+                 --subject NAME --examiner NAME --authorization TEXT
+                 [--case REF] [--purpose TEXT] [--terms A,B] [--exclude-domains A,B|@file] [--out DIR]
 
 Browser history collection and impartial reporting for authorized workplace investigations.
 
@@ -26,13 +26,14 @@ scope:
   --to DATE                End of review period with --from; a date alone includes that whole day
   --terms A,B              Terms to highlight (never used to filter), or @file
   --exclude-domains A,B    Domains to withhold for privacy (health, legal counsel, EAP...), or @file
-case:
-  --case ID                Case / matter ID
+review:
+  --subject NAME           Employee under review, as it should appear in the report
   --examiner NAME          Name of the person running the collection
   --authorization TEXT     Who authorized it, e.g. 'J. Doe, HR Director, email 2026-11-18'
-  --subject NAME           Employee under review, as it should appear in the report
+  --case REF               Optional reference (e.g. an HR ticket). Default: assigned automatically, HS-<date>-<time>
   --purpose TEXT           Neutral statement of what is being reviewed
-  --out DIR                Folder for case output (default: .\HistScope Cases)
+  --out DIR                Output folder (default: .\HistScope Cases). Collections are grouped
+                           by employee name, or by --case when given.
 """;
 
 try
@@ -43,7 +44,8 @@ try
 
     var o = Parse(argv);
     var result = Engine.Run(o, Console.WriteLine);
-    Console.WriteLine($"\nReport: {result.ReportPath}");
+    Console.WriteLine($"\nReference: {result.Reference}");
+    Console.WriteLine($"Report: {result.ReportPath}");
     return 0;
 }
 catch (UsageException e)
@@ -97,7 +99,7 @@ static CollectionOptions Parse(string[] argv)
         throw new UsageException("one of the arguments --user --all-users is required");
     if (new[] { "--days", "--all-history", "--from" }.Count(seen.Contains) != 1)
         throw new UsageException("one of the arguments --from --days --all-history is required");
-    foreach (var req in new[] { "--case", "--examiner", "--authorization" })
+    foreach (var req in new[] { "--subject", "--examiner", "--authorization" })
         if (!seen.Contains(req)) throw new UsageException($"the following argument is required: {req}");
     return o;
 }
@@ -125,8 +127,7 @@ static string[] Interactive()
     if (period.Equals("all", StringComparison.OrdinalIgnoreCase)) a.Add("--all-history");
     else if (double.TryParse(period, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) a.AddRange(["--days", period]);
     else a.AddRange(["--from", period, "--to", Ask("Review period end, inclusive (YYYY-MM-DD)", DateTime.Today.ToString("yyyy-MM-dd"))]);
-    a.AddRange(["--case", Ask("Case / matter ID", required: true)]);
-    a.AddRange(["--subject", Ask("Employee under review (name as it should appear)")]);
+    a.AddRange(["--subject", Ask("Employee under review (name as it should appear)", required: true)]);
     a.AddRange(["--examiner", Ask("Examiner name", Environment.UserName)]);
     a.AddRange(["--authorization", Ask("Authorized by (name, title, reference/date)", required: true)]);
     a.AddRange(["--purpose", Ask("Purpose / allegation scope (neutral wording)")]);

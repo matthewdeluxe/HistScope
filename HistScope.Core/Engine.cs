@@ -9,7 +9,7 @@ namespace HistScope.Core;
 /// <summary>Runs a complete collection: acquire, parse, scope, and write the case folder.</summary>
 public static class Engine
 {
-    public const string Version = "2.0.0";
+    public const string Version = "2.1.0";
 
     private static readonly HashSet<string> SkipProfiles =
         new(StringComparer.OrdinalIgnoreCase) { "public", "default", "default user", "all users", "defaultapppool" };
@@ -37,7 +37,7 @@ public static class Engine
     public static CollectionResult Run(CollectionOptions o, Action<string>? log = null)
     {
         // ---- validate and resolve the period
-        if (string.IsNullOrWhiteSpace(o.CaseId)) throw new HistScopeException("A case / matter ID is required.");
+        if (string.IsNullOrWhiteSpace(o.Subject)) throw new HistScopeException("The employee under review is required.");
         if (string.IsNullOrWhiteSpace(o.Examiner)) throw new HistScopeException("The examiner's name is required.");
         if (string.IsNullOrWhiteSpace(o.Authorization)) throw new HistScopeException("The authorization is required.");
         if (!o.AllUsers && o.Users.Count == 0) throw new HistScopeException("Choose the user profile(s) to examine, or all users.");
@@ -69,10 +69,13 @@ public static class Engine
         var exclude = Normalize(o.ExcludeDomains);
 
         // ---- collect
-        var cx = new CaseContext(o.OutDir, o.CaseId, log);
+        var startedLocal = DateTime.Now;
+        var caseId = o.CaseId.Trim();
+        var reference = caseId.Length > 0 ? caseId : "HS-" + startedLocal.ToString("yyyyMMdd-HHmmss", Util.Inv);
+        var cx = new CaseContext(o.OutDir, caseId.Length > 0 ? caseId : o.Subject.Trim(), startedLocal, log);
         var op = Environment.UserName;
         var ws = System.Net.Dns.GetHostName();
-        cx.Log($"START HistScope {Version} case={o.CaseId} examiner={o.Examiner} operator={op} workstation={ws}");
+        cx.Log($"START HistScope {Version} reference={reference} subject={o.Subject.Trim()} examiner={o.Examiner} operator={op} workstation={ws}");
         cx.Log($"AUTHORIZATION {o.Authorization}");
         cx.Log($"SCOPE {Util.Iso(start)}Z to {Util.Iso(end)}Z users={(o.AllUsers ? "ALL" : string.Join(",", o.Users))} " +
                $"terms=[{string.Join(", ", terms.Select(t => $"'{t}'"))}] exclusions={exclude.Count} rule(s)");
@@ -84,7 +87,8 @@ public static class Engine
         // ---- outputs
         WriteCsvJson(cx, visits, downloads);
         File.WriteAllText(Path.Combine(cx.Dir, "evidence_manifest.json"), ManifestJson(cx.Manifest), new UTF8Encoding(false));
-        var meta = new ReportMeta(target, accounts, start, end, periodLabel, terms, exclude, DateTime.UtcNow, op, ws);
+        var meta = new ReportMeta(reference, caseId.Length == 0, target, accounts, start, end, periodLabel, terms, exclude,
+                                  DateTime.UtcNow, op, ws);
         var report = ReportBuilder.Build(cx, o, meta, visits, downloads, sources, withheld);
 
         var sb = new StringBuilder();
@@ -99,7 +103,7 @@ public static class Engine
 
         return new CollectionResult
         {
-            CaseFolder = cx.Dir, ReportPath = report, Visits = visits.Count, Downloads = downloads.Count,
+            Reference = reference, CaseFolder = cx.Dir, ReportPath = report, Visits = visits.Count, Downloads = downloads.Count,
             Withheld = withheld, Errors = cx.Errors,
         };
     }
@@ -332,5 +336,5 @@ public static class Engine
     }
 }
 
-internal sealed record ReportMeta(string Target, List<string> Accounts, DateTime Start, DateTime End, string PeriodLabel,
+internal sealed record ReportMeta(string Reference, bool ReferenceAssigned, string Target, List<string> Accounts, DateTime Start, DateTime End, string PeriodLabel,
                                   List<string> Terms, List<string> Exclude, DateTime Collected, string Operator, string Workstation);

@@ -24,7 +24,7 @@ write-ahead logs that a plain file copy of the main database would miss.
 |---|---|
 | **Evidence handling** | Stream-copies each database while hashing (SHA-256), re-hashes the copy to verify it, and re-hashes the source to flag files that changed during collection (browser open). Evidence copies are stored read-only. Parsing runs on throwaway working copies only. |
 | **Audit trail** | `audit_log.txt` records every step with a UTC timestamp: who ran it, from which workstation, under what authorization, and the hashes. `report_hashes.txt` lets anyone confirm later that the report and exports haven't been altered. |
-| **Authorization gate** | Case ID, examiner and "authorized by" are required, and the examiner must confirm the scope before the Start button turns on. All of these appear in the report. |
+| **Authorization gate** | The employee under review, the examiner and "authorized by" are required, and the examiner must confirm the scope before the Start button turns on. Each collection gets a reference number (e.g. `HS-20261119-081502`) automatically. All of these appear in the report. |
 | **Data minimization** | Collection is limited to selected profiles and a time window. Optional privacy exclusions (health portals, legal counsel, EAP, union, banking) withhold matching records and report only how many were withheld. |
 | **Context, not accusations** | Each visit is classified from the browser's own codes as *User action* (typed, bookmark, form), *Undetermined* (links, reloads), *Redirect* or *Automatic* (embedded frames, start-up), so a pop-up or ad redirect isn't mistaken for deliberate browsing. |
 | **Synced-device detection** | Chromium visits that were synced from another device (e.g. the employee's personal phone) are labelled. They did not happen on the examined computer. |
@@ -45,13 +45,15 @@ write-ahead logs that a plain file copy of the main database would miss.
 1. Leave **Network computer** selected, type the computer name, and press Enter (or click *Connect and list user profiles*).
 2. Select the profile(s) covered by the authorization. A lone profile is selected for you.
 3. Choose **History to pull**: last 24 hours, 7/30/90 days, 12 months, all available history, or a custom range.
-4. Fill in the case details, check the authorization box, and click **Start collection**.
-5. When it finishes, use **Open report** or **Open case folder**.
+4. Fill in the review details (employee, examiner, who authorized it), check the authorization box, and click
+   **Start collection**.
+5. When it finishes, the app shows the collection's reference number. Use **Open report** or **Open case folder**.
 
-Output goes to `Documents\HistScope Cases\<case>\collection-<timestamp>\`:
+Output goes to `Documents\HistScope Cases\<employee>\collection-<timestamp>\`, so repeat reviews of the same person
+stay together:
 
 ```
-HistScope_Report_<case>.html   self-contained report (search, filter, sort, print)
+HistScope_Report_<reference>.html   self-contained report (search, filter, sort, print)
 visits.csv / downloads.csv     exports for Excel
 records.json                   machine-readable export
 evidence\                      read-only copies of the source databases
@@ -66,7 +68,7 @@ report_hashes.txt              SHA-256 of every output file
 guided prompts, or script it:
 
 ```bash
-histscope.exe --computer TJONES --user tjones --days 30 --case HR-2026-014 --examiner "M. Schmitz" --authorization "J. Doe, HR Director, ticket 5521"
+histscope.exe --computer TJONES --user tjones --days 30 --subject "Tom Jones" --examiner "M. Schmitz" --authorization "J. Doe, HR Director, email 2026-11-18"
 ```
 
 | Option | Meaning |
@@ -76,7 +78,9 @@ histscope.exe --computer TJONES --user tjones --days 30 --case HR-2026-014 --exa
 | `--days N` / `--all-history` / `--from DATE [--to DATE]` | Amount of history |
 | `--terms a,b` | Terms to highlight |
 | `--exclude-domains a,b` or `@file.txt` | Domains to withhold for privacy |
-| `--subject`, `--purpose`, `--out` | Report details and output folder |
+| `--subject`, `--examiner`, `--authorization` | Required review details |
+| `--case REF` | Optional reference (e.g. an HR ticket) instead of the automatic one; also groups output under that name |
+| `--purpose`, `--out` | Neutral purpose statement and output folder |
 
 ## Project layout
 
@@ -115,7 +119,7 @@ python tests/make_fixture.py test-data/Users 30
 While that keeps the Firefox database open for 30 seconds, run in another terminal:
 
 ```bash
-dist\histscope-cli\histscope.exe --root test-data/Users --user jdoe --all-history --case TEST --examiner Test --authorization Test --out test-data/cases
+dist\histscope-cli\histscope.exe --root test-data/Users --user jdoe --all-history --subject "Test Subject" --examiner Test --authorization Test --out test-data/cases
 ```
 
 In the app, choose **Disk image / folder** and point it at `test-data\Users`.

@@ -97,26 +97,21 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Case -->
+                    <!-- Review details -->
                     <Border Style="{StaticResource Card}">
                         <StackPanel Spacing="10">
-                            <TextBlock Text="Case details" Style="{StaticResource CardHeader}" />
+                            <TextBlock Text="Review details" Style="{StaticResource CardHeader}" />
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox x:Name="CaseBox" Header="Case / matter ID *" PlaceholderText="e.g. HR-2026-014" />
-                                <TextBox x:Name="SubjectBox" Grid.Column="1" Header="Employee under review" PlaceholderText="Name as it should appear" />
+                                <TextBox x:Name="SubjectBox" Header="Employee under review *" PlaceholderText="Name as it should appear" />
+                                <TextBox x:Name="ExaminerBox" Grid.Column="1" Header="Examiner *" />
                             </Grid>
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="ExaminerBox" Header="Examiner *" />
-                                <TextBox x:Name="AuthBox" Grid.Column="1" Header="Authorized by *" PlaceholderText="Name, title, reference / date" />
-                            </Grid>
+                            <TextBox x:Name="AuthBox" Header="Authorized by *" PlaceholderText="Name, title, and how / when, e.g. 'J. Doe, HR Director, email 2026-11-18'" />
+                            <TextBlock Style="{StaticResource Hint}"
+                                       Text="Each collection gets a reference number automatically (e.g. HS-20261119-081502). It appears on the report and in the audit log." />
                             <TextBox x:Name="PurposeBox" Header="Purpose" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64"
                                      PlaceholderText="Neutral statement, e.g. 'Review of web use during work hours, Oct 2026'" />
                         </StackPanel>

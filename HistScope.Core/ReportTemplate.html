@@ -30,9 +30,9 @@ footer{margin-top:40px;color:var(--muted);font-size:12px}
  h2{break-after:avoid}tr{break-inside:avoid}body{font-size:10px}}
 </style></head><body><div class="wrap">
 <header><div class="conf">Confidential - prepared for an authorized workplace investigation</div>
-<h1>Browser History Review</h1><div class="muted">Case {{CASE}} &middot; generated {{GENERATED}} &middot; HistScope {{VERSION}}</div></header>
+<h1>Browser History Review</h1><div class="muted">{{SUBJECT}} &middot; Reference {{CASE}} &middot; generated {{GENERATED}} &middot; HistScope {{VERSION}}</div></header>
 
-<h2>1. Case information</h2>
+<h2>1. Review information</h2>
 <table class="kv"><tbody>{{CASE_TABLE}}</tbody></table>
 
 <h2>2. Summary of records</h2>
@@ -104,7 +104,8 @@ with a UTC timestamp in <code>audit_log.txt</code>; hashes of this report and th
 
 <h2>9. Method</h2>
 <ol>
-<li>The examiner entered the case ID, authorization, review period, and accounts before collection began.</li>
+<li>The examiner entered the employee under review, the authorization, the review period, and the accounts before
+collection began, and confirmed the collection was authorized and limited to that scope.</li>
 <li>Supported browser profiles were located under the selected Windows accounts only.</li>
 <li>History databases (with write-ahead logs and journals, which hold recent unsaved records) were copied and hashed.</li>
 <li>Only visits and downloads dated inside the review period were extracted. Records outside the period were not read

@@ -59,8 +59,8 @@ internal static class ReportBuilder
                            (o.AllHistory ? "all records" : $"{LocalStr(meta.Start)} to {LocalStr(meta.End)} (end exclusive)");
         (string, string)[] caseRows =
         [
-            ("Case / matter ID", o.CaseId),
-            ("Subject of review", o.Subject.Length > 0 ? o.Subject : "(not specified)"),
+            ("Employee under review", o.Subject),
+            ("Reference", meta.ReferenceAssigned ? $"{meta.Reference} (assigned automatically at collection)" : meta.Reference),
             ("Authorization", o.Authorization),
             ("Stated purpose", o.Purpose.Length > 0 ? o.Purpose : "(not specified)"),
             ("Examiner", o.Examiner),
@@ -145,8 +145,9 @@ internal static class ReportBuilder
         string Opts(IEnumerable<string> vals) => string.Concat(vals.Select(x => $"<option>{Esc(x)}</option>"));
         var values = new Dictionary<string, string>
         {
-            ["TITLE"] = Esc($"Browser History Review - {o.CaseId}"),
-            ["CASE"] = Esc(o.CaseId),
+            ["TITLE"] = Esc($"Browser History Review - {o.Subject} - {meta.Reference}"),
+            ["SUBJECT"] = Esc(o.Subject),
+            ["CASE"] = Esc(meta.Reference),
             ["CASE_TABLE"] = caseHtml,
             ["CARDS"] = cards,
             ["SOURCES"] = srcTbl,
@@ -166,7 +167,7 @@ internal static class ReportBuilder
         // Single pass, so placeholder-like text inside collected data is never substituted.
         var html = Regex.Replace(Template(), @"\{\{([A-Z_]+)\}\}", m => values.TryGetValue(m.Groups[1].Value, out var v) ? v : m.Value);
 
-        var path = Path.Combine(cx.Dir, $"HistScope_Report_{SafeName(o.CaseId)}.html");
+        var path = Path.Combine(cx.Dir, $"HistScope_Report_{SafeName(meta.Reference)}.html");
         File.WriteAllText(path, html, new UTF8Encoding(false));
         return path;
     }

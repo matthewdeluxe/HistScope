@@ -22,6 +22,8 @@ public sealed class CollectionOptions
     public List<string> Terms { get; set; } = [];
     public List<string> ExcludeDomains { get; set; } = [];
 
+    /// <summary>Optional external reference (HR ticket, matter number). When blank, a reference such as
+    /// HS-20261119-081502 is assigned from the collection start time.</summary>
     public string CaseId { get; set; } = "";
     public string Examiner { get; set; } = "";
     public string Authorization { get; set; } = "";
@@ -33,6 +35,7 @@ public sealed class CollectionOptions
 
 public sealed class CollectionResult
 {
+    public required string Reference { get; init; }
     public required string CaseFolder { get; init; }
     public required string ReportPath { get; init; }
     public int Visits { get; init; }
