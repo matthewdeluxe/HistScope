@@ -1,0 +1,18 @@
+# Build output
+dist/
+bin/
+obj/
+*.user
+.vs/
+
+# Python
+__pycache__/
+*.pyc
+
+# Case output and test data: never commit collected evidence
+HistScope Cases/
+test-data/
+sample/
+*.sqlite
+*.sqlite-wal
+History
