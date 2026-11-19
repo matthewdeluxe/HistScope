@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+:root{--ink:#1d2430;--muted:#5b6575;--line:#d9dee6;--bg:#fff;--soft:#f4f6f9;--accent:#2f5d8a;--flag:#fff4cc}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:24px 16px 64px}
+header{border-bottom:3px solid var(--accent);padding-bottom:12px;margin-bottom:8px}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:32px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.conf{color:#8a1c1c;font-weight:600;letter-spacing:.04em;font-size:12px;text-transform:uppercase}
+.muted{color:var(--muted)}table{border-collapse:collapse;width:100%;margin:8px 0}
+th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
+thead th{background:var(--soft);font-weight:600;position:sticky;top:0}
+table.kv th{width:240px;background:var(--soft)}table.num td:not(:first-child){font-variant-numeric:tabular-nums}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:12px 0}
+.card{border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--soft)}
+.card .n{font-size:22px;font-weight:600}.card .l{color:var(--muted);font-size:12px}
+.url{word-break:break-all;font-family:Consolas,monospace;font-size:12px}code{font-size:11px;word-break:break-all}
+.note{background:var(--soft);border-left:4px solid var(--accent);padding:10px 14px;margin:10px 0}
+.note li{margin:4px 0}.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.controls input[type=search]{flex:1 1 260px;padding:6px 8px;border:1px solid var(--line);border-radius:4px}
+.controls select,.controls button{padding:6px 8px;border:1px solid var(--line);border-radius:4px;background:#fff}
+.controls button{cursor:pointer}tr.flag td{background:var(--flag)}
+th.sort{cursor:pointer;user-select:none}th.sort:after{content:" \2195";color:#aab}
+.scroll{overflow-x:auto}.pager{display:flex;gap:8px;align-items:center;margin:8px 0}
+.sig{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px;margin-top:16px}
+.sig div{border-top:1px solid var(--ink);padding-top:4px;margin-top:48px}
+footer{margin-top:40px;color:var(--muted);font-size:12px}
+@media print{.controls,.pager,.noprint{display:none!important}.wrap{max-width:none;padding:0}thead th{position:static}
+ h2{break-after:avoid}tr{break-inside:avoid}body{font-size:10px}}
+</style></head><body><div class="wrap">
+<header><div class="conf">Confidential - prepared for an authorized workplace investigation</div>
+<h1>Browser History Review</h1><div class="muted">Case {{CASE}} &middot; generated {{GENERATED}} &middot; HistScope {{VERSION}}</div></header>
+
+<h2>1. Case information</h2>
+<table class="kv"><tbody>{{CASE_TABLE}}</tbody></table>
+
+<h2>2. Summary of records</h2>
+<div class="cards">{{CARDS}}</div>
+<div class="scroll">{{SOURCES}}</div>
+
+<h2>3. How to read this report</h2>
+<div class="note"><p><b>This report states what the browser databases recorded. It does not draw conclusions about intent,
+conduct, or whether any policy was violated.</b> Those determinations belong to the reviewing parties, ideally after the
+employee has had an opportunity to explain the activity.</p>
+<ul>
+<li><b>A record is not proof of deliberate viewing.</b> Pages can load through redirects, pop-ups, advertisements,
+embedded content, link previews, restored sessions, or scripts. The <i>Initiation</i> column reflects the browser's own
+classification: <i>User action</i> (typed, bookmark, form, search), <i>Undetermined</i> (links and reloads, which may be
+clicked or script-driven), <i>Redirect</i> and <i>Automatic</i>.</li>
+<li><b>Attribution.</b> Records show which Windows account and browser profile they were stored in, not which person was
+at the keyboard. Consider shared or unlocked computers, shared credentials, and remote-access sessions.</li>
+<li><b>Synced visits.</b> Visits marked <i>Synced from another device</i> were made on a different device signed into the
+same browser account (for example a personal phone) and were not made on this computer. Firefox does not record this
+distinction, so its origin is shown as <i>Not recorded</i>.</li>
+<li><b>Completeness.</b> Private/InPrivate/Incognito browsing, cleared history, browsers not supported by this tool, and
+activity on other devices are not captured. Absence of a record does not mean absence of activity.</li>
+<li><b>Time.</b> Times come from the target computer's clock at the time of the visit and are shown in the examiner's
+time zone. If the target was in a different time zone or its clock was wrong, adjust accordingly.</li>
+<li><b>Duration</b> values (Chromium only) measure how long a tab stayed on a page, including time the tab sat in the
+background. Treat them as an upper bound, not time spent reading.</li>
+<li><b>Titles</b> are the most recent title the browser stored for that URL and may differ from what was shown at the
+time of the visit.</li>
+<li><b>Scope-term highlighting</b> is a navigation aid. Highlighted rows are not findings, and non-highlighted rows are not
+cleared; all in-scope records are included so activity can be seen in context.</li>
+<li>URLs are deliberately shown as plain text, not links, so reviewers do not revisit sites or alter the record.</li>
+</ul></div>
+
+<h2>4. Activity by day</h2>
+<div class="scroll">{{DAYS}}</div>
+
+<h2>5. Domains visited</h2>
+<p class="muted noprint">Click a column heading to sort.</p>
+<div class="scroll">{{DOMAINS}}</div>
+
+<h2>6. Visit records</h2>
+<div class="controls">
+<input type="search" id="q" placeholder="Search URL, title or domain...">
+<select id="fb"><option value="">All browsers / profiles</option>{{BROWSER_OPTS}}</select>
+<select id="fi"><option value="">All initiation types</option>{{INIT_OPTS}}</select>
+<select id="fo"><option value="">All origins</option>{{ORIGIN_OPTS}}</select>
+<label><input type="checkbox" id="fm"> Scope-term matches only</label>
+<button id="pr">Print filtered records</button>
+</div>
+<div class="muted" id="cnt"></div>
+<div class="scroll"><table id="vt"><thead><tr>
+<th class="sort" data-k="id">Record</th><th class="sort" data-k="u">Local time</th><th class="sort" data-k="a">Account</th>
+<th class="sort" data-k="b">Browser / profile</th><th class="sort" data-k="ti">Title</th><th class="sort" data-k="url">URL</th>
+<th class="sort" data-k="nav">Navigation (as recorded)</th><th class="sort" data-k="i">Initiation</th>
+<th class="sort" data-k="o">Origin</th><th class="sort" data-k="du">Duration (s)</th><th class="sort" data-k="m">Scope term</th>
+</tr></thead><tbody></tbody></table></div>
+<div class="pager"><button id="prev">&larr; Previous</button><span id="pg"></span><button id="next">Next &rarr;</button></div>
+
+<h2>7. Downloads</h2>
+<div class="scroll">{{DOWNLOADS}}</div>
+
+<h2>8. Evidence manifest</h2>
+<p>Each source database was stream-copied and hashed (SHA-256) before analysis; the copy was re-hashed to verify it and
+the source re-hashed to detect changes during collection. Evidence copies are stored read-only in the <code>evidence</code>
+folder of this collection. Analysis used disposable working copies that were deleted afterwards. Every step is recorded
+with a UTC timestamp in <code>audit_log.txt</code>; hashes of this report and the exports are in <code>report_hashes.txt</code>.</p>
+<div class="scroll">{{MANIFEST}}</div>
+<p><b>Collection errors and warnings:</b></p><ul>{{ERRORS}}</ul>
+
+<h2>9. Method</h2>
+<ol>
+<li>The examiner entered the case ID, authorization, review period, and accounts before collection began.</li>
+<li>Supported browser profiles were located under the selected Windows accounts only.</li>
+<li>History databases (with write-ahead logs and journals, which hold recent unsaved records) were copied and hashed.</li>
+<li>Only visits and downloads dated inside the review period were extracted. Records outside the period were not read
+into the report. Records matching privacy exclusion rules, if any, were withheld and only their count is shown.</li>
+<li>Browser-recorded fields were reported without alteration. The <i>Initiation</i> and <i>Origin</i> columns are direct
+translations of the browser's stored codes.</li>
+</ol>
+
+<h2>10. Examiner attestation</h2>
+<p>I collected and prepared this report using the method above. To the best of my knowledge it accurately represents the
+data recorded on the target system for the stated period and scope, and I have not added interpretations or conclusions.</p>
+<div class="sig"><div>Examiner: {{EXAMINER}} &mdash; signature / date</div><div>Reviewed by (HR / Legal) &mdash; signature / date</div></div>
+<footer>HistScope {{VERSION}}. Report contains confidential personal information; distribute only to those with a need to know.</footer>
+</div>
+<script type="application/json" id="data">{{DATA}}</script>
+<script>
+(function(){
+var D=JSON.parse(document.getElementById('data').textContent),PS=200,page=0,sk='u',sd=1,rows=D,all=false;
+var $=function(i){return document.getElementById(i)},tb=document.querySelector('#vt tbody');
+var keys=['id','t','a','b','ti','url','nav','i','o','du','m'];
+function filt(){var q=$('q').value.toLowerCase(),b=$('fb').value,i=$('fi').value,o=$('fo').value,m=$('fm').checked;
+ rows=D.filter(function(r){return(!b||r.b===b)&&(!i||r.i===i)&&(!o||r.o===o)&&(!m||r.m)&&
+  (!q||(r.url+' '+r.ti+' '+r.d).toLowerCase().indexOf(q)>=0)});
+ rows.sort(function(x,y){var a=x[sk],c=y[sk];return(a<c?-1:a>c?1:0)*sd});page=0;draw()}
+function draw(){tb.textContent='';var n=Math.max(1,Math.ceil(rows.length/PS));if(page>=n)page=n-1;
+ var s=all?rows:rows.slice(page*PS,page*PS+PS),f=document.createDocumentFragment();
+ s.forEach(function(r){var tr=document.createElement('tr');if(r.m)tr.className='flag';
+  keys.forEach(function(k){var td=document.createElement('td');td.textContent=k==='du'?(r.du?r.du:''):r[k];
+   if(k==='url')td.className='url';if(k==='t')td.title='UTC '+r.u;tr.appendChild(td)});f.appendChild(tr)});
+ tb.appendChild(f);$('cnt').textContent=rows.length.toLocaleString()+' of '+D.length.toLocaleString()+' records shown by current filters';
+ $('pg').textContent='Page '+(page+1)+' of '+n;$('prev').disabled=page===0;$('next').disabled=page>=n-1}
+['q','fb','fi','fo','fm'].forEach(function(i){$(i).addEventListener('input',filt)});
+$('prev').onclick=function(){page--;draw()};$('next').onclick=function(){page++;draw()};
+document.querySelectorAll('#vt th.sort').forEach(function(th){th.onclick=function(){var k=th.dataset.k==='u'?'u':th.dataset.k;
+ if(sk===k)sd=-sd;else{sk=k;sd=1}filt()}});
+$('pr').onclick=function(){all=true;draw();window.print();all=false;draw()};
+document.querySelectorAll('table.sortable').forEach(function(t){t.querySelectorAll('th').forEach(function(th,ci){
+ th.classList.add('sort');var dir=1;th.onclick=function(){var b=t.tBodies[0],r=[].slice.call(b.rows);dir=-dir;
+ r.sort(function(x,y){var a=x.cells[ci].textContent,c=y.cells[ci].textContent,na=parseFloat(a.replace(/,/g,'')),nc=parseFloat(c.replace(/,/g,''));
+  if(!isNaN(na)&&!isNaN(nc)&&/^[\d,.]+$/.test(a))return(na-nc)*dir;return a.localeCompare(c)*dir});
+ r.forEach(function(x){b.appendChild(x)})}})});
+filt();
+})();
+</script></body></html>

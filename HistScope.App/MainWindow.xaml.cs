@@ -1,7 +1,8 @@
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
+using HistScope.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Storage.Pickers;
@@ -10,13 +11,10 @@ namespace HistScope;
 
 public sealed partial class MainWindow : Window
 {
-    private static readonly HashSet<string> SkipProfiles =
-        new(StringComparer.OrdinalIgnoreCase) { "Public", "Default", "Default User", "All Users", "DefaultAppPool" };
-
     private readonly ObservableCollection<string> _profiles = new();
     private readonly StringBuilder _log = new();
     private string? _reportPath;
-    private Process? _proc;
+    private bool _running;
 
     public MainWindow()
     {
@@ -75,9 +73,7 @@ public sealed partial class MainWindow : Window
         ProfilesRing.IsActive = true;
         try
         {
-            var dirs = await Task.Run(() => Directory.GetDirectories(root)
-                .Select(Path.GetFileName).OfType<string>()
-                .Where(n => !SkipProfiles.Contains(n)).OrderBy(n => n).ToList());
+            var dirs = await Task.Run(() => Engine.ListProfiles(root));
             _profiles.Clear();
             foreach (var d in dirs) _profiles.Add(d);
             ProfilesList.Visibility = Visibility.Visible;
@@ -97,7 +93,7 @@ public sealed partial class MainWindow : Window
         ProfilesList.IsEnabled = AllUsersBox.IsChecked != true;
 
     private void Attest_Changed(object sender, RoutedEventArgs e) =>
-        RunButton.IsEnabled = AttestBox.IsChecked == true && _proc is null;
+        RunButton.IsEnabled = AttestBox.IsChecked == true && !_running;
 
     private async void BrowseRoot_Click(object sender, RoutedEventArgs e)
     {
@@ -121,138 +117,110 @@ public sealed partial class MainWindow : Window
     }
 
     // ---------------------------------------------------------------- run
-    private List<string>? BuildArgs(out string error)
+    private CollectionOptions? BuildOptions(out string error)
     {
         error = "";
-        var a = new List<string>();
+        var o = new CollectionOptions();
         switch (TargetMode.SelectedIndex)
         {
             case 0:
                 if (string.IsNullOrWhiteSpace(ComputerBox.Text)) { error = "Enter the computer name, e.g. TJONES."; return null; }
-                a.AddRange(["--computer", ComputerBox.Text.Trim().TrimStart('\\')]);
+                o.Computer = ComputerBox.Text.Trim().TrimStart('\\');
                 break;
             case 2:
                 if (string.IsNullOrWhiteSpace(RootBox.Text)) { error = "Choose the Users folder of the image."; return null; }
-                a.AddRange(["--root", RootBox.Text.Trim()]);
+                o.Root = RootBox.Text.Trim();
                 break;
         }
-        if (AllUsersBox.IsChecked == true) a.Add("--all-users");
+        if (AllUsersBox.IsChecked == true) o.AllUsers = true;
         else
         {
-            var sel = ProfilesList.SelectedItems.Cast<string>().ToList();
-            if (sel.Count == 0) { error = "Click \"Find user profiles\" and select the account(s) to examine."; return null; }
-            a.AddRange(["--user", string.Join(",", sel)]);
+            o.Users = ProfilesList.SelectedItems.Cast<string>().ToList();
+            if (o.Users.Count == 0) { error = "Click \"Connect and list user profiles\" and select the account(s) to examine."; return null; }
         }
         switch (PeriodBox.SelectedIndex)
         {
-            case 5: a.Add("--all-history"); break;
+            case 5: o.AllHistory = true; break;
             case 6:
                 if (FromDate.Date is not { } from || ToDate.Date is not { } to) { error = "Choose both dates of the custom range."; return null; }
                 if (to < from) { error = "The date range ends before it starts."; return null; }
-                a.AddRange(["--from", from.ToString("yyyy-MM-dd"), "--to", to.ToString("yyyy-MM-dd")]);
+                o.From = from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                o.To = to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 break;
             default:
-                a.AddRange(["--days", new[] { "1", "7", "30", "90", "365" }[Math.Max(0, PeriodBox.SelectedIndex)]]);
+                o.Days = new[] { 1d, 7, 30, 90, 365 }[Math.Max(0, PeriodBox.SelectedIndex)];
                 break;
         }
 
         foreach (var (box, name) in new[] { (CaseBox, "Case / matter ID"), (ExaminerBox, "Examiner"), (AuthBox, "Authorized by") })
             if (string.IsNullOrWhiteSpace(box.Text)) { error = $"{name} is required."; return null; }
-        a.AddRange(["--case", CaseBox.Text.Trim(), "--examiner", ExaminerBox.Text.Trim(),
-                    "--authorization", AuthBox.Text.Trim()]);
-        a.AddRange(["--subject", SubjectBox.Text.Trim(), "--purpose", PurposeBox.Text.Trim().Replace("\r", " ")]);
-        if (!string.IsNullOrWhiteSpace(TermsBox.Text)) a.AddRange(["--terms", TermsBox.Text.Trim()]);
-        var excl = string.Join(",", ExcludeBox.Text.Split(['\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        if (excl != "") a.AddRange(["--exclude-domains", excl]);
-        a.AddRange(["--out", string.IsNullOrWhiteSpace(OutputBox.Text) ? "HistScope Cases" : OutputBox.Text.Trim()]);
-        return a;
+        o.CaseId = CaseBox.Text.Trim();
+        o.Examiner = ExaminerBox.Text.Trim();
+        o.Authorization = AuthBox.Text.Trim();
+        o.Subject = SubjectBox.Text.Trim();
+        o.Purpose = PurposeBox.Text.Trim().Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+        o.Terms = Lists.Split(TermsBox.Text);
+        o.ExcludeDomains = Lists.Split(ExcludeBox.Text);
+        o.OutDir = string.IsNullOrWhiteSpace(OutputBox.Text) ? "HistScope Cases" : OutputBox.Text.Trim();
+        return o;
     }
 
     private async void Run_Click(object sender, RoutedEventArgs e)
     {
-        var args = BuildArgs(out var error);
-        if (args is null) { ShowStatus(InfoBarSeverity.Warning, "Check the form", error); return; }
+        var options = BuildOptions(out var error);
+        if (options is null) { ShowStatus(InfoBarSeverity.Warning, "Check the form", error); return; }
 
         _reportPath = null;
         _log.Clear();
         LogText.Text = "";
         ResultButtons.Visibility = Visibility.Collapsed;
         Status.IsOpen = false;
+        _running = true;
         RunButton.IsEnabled = false;
         RunProgress.Visibility = Visibility.Visible;
 
-        int exitCode;
-        try { exitCode = await RunEngine(args); }
+        CollectionResult? result = null;
+        string? failure = null;
+        try
+        {
+            // The engine runs on a worker thread; each audit-log line is marshalled back to the UI.
+            result = await Task.Run(() => Engine.Run(options, line => DispatcherQueue.TryEnqueue(() => AppendLog(line))));
+            _reportPath = result.ReportPath;
+        }
+        catch (HistScopeException ex) { failure = ex.Message; }
         catch (Exception ex)
         {
-            AppendLog("ERROR " + ex.Message);
-            exitCode = -1;
+            App.LogCrash(ex);
+            failure = $"Unexpected error: {ex.Message} (details in {App.CrashLog})";
         }
 
-        _proc = null;
+        _running = false;
         RunProgress.Visibility = Visibility.Collapsed;
         RunButton.IsEnabled = AttestBox.IsChecked == true;
-        if (exitCode == 0 && _reportPath is not null && File.Exists(_reportPath))
+        if (result is not null)
         {
-            ShowStatus(InfoBarSeverity.Success, "Collection complete",
-                "Evidence copies, hashes, audit log and report are in the case folder.");
+            var warn = result.Errors.Count > 0;
+            ShowStatus(warn ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                warn ? "Collection complete, with warnings" : "Collection complete",
+                $"{result.Visits:N0} visits and {result.Downloads:N0} downloads in scope" +
+                (result.Withheld > 0 ? $"; {result.Withheld:N0} withheld by privacy rules" : "") +
+                (warn ? $". {result.Errors.Count} warning(s) are listed in the report." : "."));
             ResultButtons.Visibility = Visibility.Visible;
         }
         else
         {
-            ShowStatus(InfoBarSeverity.Error, "Collection did not finish", "See the activity log for details.");
+            AppendLog("ERROR " + failure);
+            ShowStatus(InfoBarSeverity.Error, "Collection did not finish", failure ?? "See the activity log.");
         }
-    }
-
-    private async Task<int> RunEngine(List<string> engineArgs)
-    {
-        var baseDir = AppContext.BaseDirectory;
-        var engineExe = Path.Combine(baseDir, "histscope-engine.exe");
-        var script = Path.Combine(baseDir, "histscope.py");
-
-        // Prefer a frozen engine; otherwise run the script with the Python launcher, then python.exe.
-        var candidates = new List<(string file, List<string> prefix)>();
-        if (File.Exists(engineExe)) candidates.Add((engineExe, []));
-        candidates.Add(("py", ["-3", "-I", "-u", "-X", "utf8", script]));
-        candidates.Add(("python", ["-I", "-u", "-X", "utf8", script]));
-
-        foreach (var (file, prefix) in candidates)
-        {
-            var psi = new ProcessStartInfo(file)
-            {
-                UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-                WorkingDirectory = baseDir,
-            };
-            foreach (var x in prefix.Concat(engineArgs)) psi.ArgumentList.Add(x);
-            var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            p.OutputDataReceived += (_, ev) => OnLine(ev.Data);
-            p.ErrorDataReceived += (_, ev) => OnLine(ev.Data);
-            try { p.Start(); }
-            catch (Win32Exception) { p.Dispose(); continue; }
-
-            _proc = p;
-            p.BeginOutputReadLine();
-            p.BeginErrorReadLine();
-            await p.WaitForExitAsync();
-            return p.ExitCode;
-        }
-        throw new InvalidOperationException("Python 3 was not found. Install Python 3.9+ or place histscope-engine.exe next to HistScope.exe.");
-    }
-
-    private void OnLine(string? line)
-    {
-        if (line is null) return;
-        if (line.StartsWith("Report: ")) _reportPath = line[8..].Trim();
-        DispatcherQueue.TryEnqueue(() => AppendLog(line));
     }
 
     private void AppendLog(string line)
     {
-        // Show "time  message" instead of the full ISO timestamp + tab.
+        // Engine lines are "<UTC ISO>\t<message>"; show local "HH:mm:ss  message".
         var tab = line.IndexOf('\t');
-        if (tab == 20 && line.Length > 20) line = line.Substring(11, 8) + "  " + line[(tab + 1)..];
+        if (tab > 0 && DateTime.TryParseExact(line[..tab], "yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var utc))
+            line = utc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "  " + line[(tab + 1)..];
         _log.AppendLine(line);
         LogText.Text = _log.ToString();
         LogScroll.UpdateLayout();

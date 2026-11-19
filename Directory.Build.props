@@ -2,7 +2,7 @@
   <!-- Keep build intermediates on a short path: the WinUI XAML compiler fails past the 260-character limit. -->
   <PropertyGroup>
     <HistScopeBuildRoot Condition="'$(HistScopeBuildRoot)' == ''">$(TEMP)\hsbuild\</HistScopeBuildRoot>
-    <BaseIntermediateOutputPath>$(HistScopeBuildRoot)obj\</BaseIntermediateOutputPath>
-    <BaseOutputPath>$(HistScopeBuildRoot)bin\</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(HistScopeBuildRoot)$(MSBuildProjectName)\obj\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(HistScopeBuildRoot)$(MSBuildProjectName)\bin\</BaseOutputPath>
   </PropertyGroup>
 </Project>

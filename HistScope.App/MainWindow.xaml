@@ -57,7 +57,8 @@
                             </Grid>
                             <TextBlock x:Name="TargetHint" Style="{StaticResource Hint}" />
                             <StackPanel Orientation="Horizontal" Spacing="12">
-                                <Button Click="FindProfiles_Click">
+                                <Button x:Name="ConnectButton" Click="FindProfiles_Click"
+                                        AutomationProperties.Name="Connect and list user profiles">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <FontIcon Glyph="&#xE716;" FontSize="14" />
                                         <TextBlock Text="Connect and list user profiles" />
@@ -166,7 +167,8 @@
                                    Text="I confirm this collection is authorized and limited to the account(s), period and purpose entered here." />
                     </CheckBox>
                     <Button x:Name="RunButton" Grid.Row="2" Style="{StaticResource AccentButtonStyle}" IsEnabled="False"
-                            HorizontalAlignment="Stretch" Height="40" Click="Run_Click">
+                            HorizontalAlignment="Stretch" Height="40" Click="Run_Click"
+                            AutomationProperties.Name="Start collection">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE768;" FontSize="14" />
                             <TextBlock Text="Start collection" />
@@ -175,13 +177,13 @@
                     <ProgressBar x:Name="RunProgress" Grid.Row="3" IsIndeterminate="True" Visibility="Collapsed" />
                     <InfoBar x:Name="Status" Grid.Row="4" IsOpen="False" IsClosable="True" />
                     <StackPanel x:Name="ResultButtons" Grid.Row="5" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
-                        <Button Click="OpenReport_Click">
+                        <Button x:Name="OpenReportButton" Click="OpenReport_Click" AutomationProperties.Name="Open report">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE8A5;" FontSize="14" />
                                 <TextBlock Text="Open report" />
                             </StackPanel>
                         </Button>
-                        <Button Click="OpenFolder_Click">
+                        <Button x:Name="OpenFolderButton" Click="OpenFolder_Click" AutomationProperties.Name="Open case folder">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE838;" FontSize="14" />
                                 <TextBlock Text="Open case folder" />
