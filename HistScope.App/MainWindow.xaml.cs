@@ -14,6 +14,7 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<string> _profiles = new();
     private readonly StringBuilder _log = new();
     private string? _reportPath;
+    private string? _caseFolder;
     private bool _running;
 
     public MainWindow()
@@ -185,6 +186,7 @@ public sealed partial class MainWindow : Window
             // The engine runs on a worker thread; each audit-log line is marshalled back to the UI.
             result = await Task.Run(() => Engine.Run(options, line => DispatcherQueue.TryEnqueue(() => AppendLog(line))));
             _reportPath = result.ReportPath;
+            _caseFolder = result.CaseFolder;
         }
         catch (HistScopeException ex) { failure = ex.Message; }
         catch (Exception ex)
@@ -224,6 +226,31 @@ public sealed partial class MainWindow : Window
         LogText.Text = _log.ToString();
         LogScroll.UpdateLayout();
         LogScroll.ChangeView(0, LogScroll.ScrollableHeight, null, true);
+    }
+
+    private void Review_Click(object sender, RoutedEventArgs e)
+    {
+        if (_caseFolder is not null) OpenReview(_caseFolder);
+    }
+
+    private async void OpenEarlier_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = await PickFolder();
+        if (folder is not null) OpenReview(folder);
+    }
+
+    private void OpenReview(string folder)
+    {
+        try
+        {
+            var lc = LoadedCase.Open(folder);
+            new ReviewWindow(lc).Activate();
+        }
+        catch (HistScopeException ex) { ShowStatus(InfoBarSeverity.Warning, "Cannot open that folder", ex.Message); }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        {
+            ShowStatus(InfoBarSeverity.Error, "Cannot open that folder", ex.Message);
+        }
     }
 
     private void OpenReport_Click(object sender, RoutedEventArgs e)

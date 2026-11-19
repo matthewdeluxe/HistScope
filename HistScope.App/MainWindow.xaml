@@ -169,9 +169,20 @@
                             <TextBlock Text="Start collection" />
                         </StackPanel>
                     </Button>
-                    <ProgressBar x:Name="RunProgress" Grid.Row="3" IsIndeterminate="True" Visibility="Collapsed" />
+                    <StackPanel Grid.Row="3" Spacing="8">
+                        <ProgressBar x:Name="RunProgress" IsIndeterminate="True" Visibility="Collapsed" />
+                        <HyperlinkButton x:Name="OpenEarlierButton" Content="Review an earlier collection…" Click="OpenEarlier_Click" Padding="0" />
+                    </StackPanel>
                     <InfoBar x:Name="Status" Grid.Row="4" IsOpen="False" IsClosable="True" />
-                    <StackPanel x:Name="ResultButtons" Grid.Row="5" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                    <StackPanel x:Name="ResultButtons" Grid.Row="5" Spacing="8" Visibility="Collapsed">
+                        <Button x:Name="ReviewButton" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Click="Review_Click"
+                                AutomationProperties.Name="Review and create report">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE7C3;" FontSize="14" />
+                                <TextBlock Text="Review and create report" />
+                            </StackPanel>
+                        </Button>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="OpenReportButton" Click="OpenReport_Click" AutomationProperties.Name="Open report">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE8A5;" FontSize="14" />
@@ -184,6 +195,7 @@
                                 <TextBlock Text="Open case folder" />
                             </StackPanel>
                         </Button>
+                        </StackPanel>
                     </StackPanel>
                     <Grid Grid.Row="6" RowSpacing="6">
                         <Grid.RowDefinitions>

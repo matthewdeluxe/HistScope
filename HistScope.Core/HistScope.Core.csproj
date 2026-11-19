@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>HistScope.Core</RootNamespace>
-    <Version>2.1.0</Version>
+    <Version>2.2.0</Version>
     <DebugType>embedded</DebugType>
   </PropertyGroup>
   <ItemGroup>
@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="ReportTemplate.html" LogicalName="HistScope.ReportTemplate.html" />
+    <EmbeddedResource Include="categories.json" LogicalName="HistScope.categories.json" />
   </ItemGroup>
 </Project>

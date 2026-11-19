@@ -34,6 +34,18 @@ review:
   --purpose TEXT           Neutral statement of what is being reviewed
   --out DIR                Output folder (default: .\HistScope Cases). Collections are grouped
                            by employee name, or by --case when given.
+  --pdf                    Also create the summary PDF report after collecting
+
+summary report:  histscope summarize <collection folder> [analysis options] [--no-pdf]
+  Builds HistScope_Summary_<reference>.pdf (and .html) from a collection, including any observations
+  the examiner recorded in the app. Needs Microsoft Edge (built into Windows) to create the PDF.
+analysis options (default to the settings saved in %APPDATA%\HistScope\analysis.json):
+  --work-hours HH:MM-HH:MM Working hours, e.g. 08:00-17:00
+  --workdays DAYS          e.g. Mon-Fri or Mon,Tue,Thu
+  --company-domains A,B    Your organization's own systems (intranet, line-of-business apps), or @file
+  --hr-domains A,B         HR / payroll systems in addition to the built-in list, or @file
+  --session-gap MINUTES    Gap that separates browsing sessions (default 30)
+  --save-settings          Save these analysis options as the new defaults
 """;
 
 try
@@ -42,11 +54,20 @@ try
     if (argv.Contains("-h") || argv.Contains("--help")) { Console.WriteLine(Usage); return 0; }
     if (argv.Contains("--version")) { Console.WriteLine($"histscope {Engine.Version}"); return 0; }
 
-    var o = Parse(argv);
+    var (settings, pdf, noPdf, rest) = ParseAnalysis(argv);
+
+    if (rest.Length > 0 && rest[0] == "summarize")
+    {
+        if (rest.Length != 2) throw new UsageException("summarize takes one argument: the collection folder");
+        var lc = LoadedCase.Open(rest[1]);
+        return Summarize(lc, settings, !noPdf);
+    }
+
+    var o = Parse(rest);
     var result = Engine.Run(o, Console.WriteLine);
     Console.WriteLine($"\nReference: {result.Reference}");
-    Console.WriteLine($"Report: {result.ReportPath}");
-    return 0;
+    Console.WriteLine($"Records report: {result.ReportPath}");
+    return pdf ? Summarize(LoadedCase.Open(result.CaseFolder), settings, true) : 0;
 }
 catch (UsageException e)
 {
@@ -58,6 +79,50 @@ catch (HistScopeException e)
 {
     Console.Error.WriteLine(e.Message);
     return 1;
+}
+
+static int Summarize(LoadedCase lc, AnalysisSettings settings, bool pdf)
+{
+    var s = SummaryReport.Generate(lc, settings, pdf, m => Console.WriteLine("  " + m));
+    Console.WriteLine($"\nSummary (HTML): {s.HtmlPath}");
+    if (s.PdfPath is not null) Console.WriteLine($"Summary (PDF):  {s.PdfPath}");
+    if (s.PdfError is not null) { Console.Error.WriteLine($"PDF not created: {s.PdfError}"); return 3; }
+    return 0;
+}
+
+// Analysis options start from the examiner's saved settings (%APPDATA%\HistScope\analysis.json).
+static (AnalysisSettings Settings, bool Pdf, bool NoPdf, string[] Remaining) ParseAnalysis(string[] argv)
+{
+    var s = AnalysisSettings.Load();
+    bool pdf = false, noPdf = false, save = false;
+    var rest = new List<string>();
+    for (var i = 0; i < argv.Length; i++)
+    {
+        var a = argv[i];
+        string Val() => i + 1 < argv.Length ? argv[++i] : throw new UsageException($"argument {a}: expected one argument");
+        switch (a)
+        {
+            case "--pdf": pdf = true; break;
+            case "--no-pdf": noPdf = true; break;
+            case "--save-settings": save = true; break;
+            case "--work-hours":
+                var wh = Val().Split('-', StringSplitOptions.TrimEntries);
+                if (wh.Length != 2) throw new UsageException("argument --work-hours: expected HH:MM-HH:MM, e.g. 08:00-17:00");
+                (s.WorkStart, s.WorkEnd) = (wh[0], wh[1]);
+                break;
+            case "--workdays": s.WorkDays = AnalysisSettings.ParseDays(Val()); break;
+            case "--company-domains": s.CompanyDomains = Lists.Split(Val()); break;
+            case "--hr-domains": s.HrDomains = Lists.Split(Val()); break;
+            case "--session-gap":
+                var g = Val();
+                s.SessionGapMinutes = int.TryParse(g, out var m) ? m : throw new UsageException($"argument --session-gap: invalid number: '{g}'");
+                break;
+            default: rest.Add(a); break;
+        }
+    }
+    s.Validate();
+    if (save) { s.Save(); Console.WriteLine($"Analysis settings saved to {AnalysisSettings.DefaultPath}"); }
+    return (s, pdf, noPdf, rest.ToArray());
 }
 
 static CollectionOptions Parse(string[] argv)

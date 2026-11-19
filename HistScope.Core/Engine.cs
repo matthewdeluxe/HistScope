@@ -9,7 +9,7 @@ namespace HistScope.Core;
 /// <summary>Runs a complete collection: acquire, parse, scope, and write the case folder.</summary>
 public static class Engine
 {
-    public const string Version = "2.1.0";
+    public const string Version = "2.2.0";
 
     private static readonly HashSet<string> SkipProfiles =
         new(StringComparer.OrdinalIgnoreCase) { "public", "default", "default user", "all users", "defaultapppool" };
@@ -90,9 +90,25 @@ public static class Engine
         var meta = new ReportMeta(reference, caseId.Length == 0, target, accounts, start, end, periodLabel, terms, exclude,
                                   DateTime.UtcNow, op, ws);
         var report = ReportBuilder.Build(cx, o, meta, visits, downloads, sources, withheld);
+        CaseFile.Write(cx.Dir, new CaseInfo
+        {
+            Reference = reference, ReferenceAssigned = caseId.Length == 0, Subject = o.Subject.Trim(), Examiner = o.Examiner.Trim(),
+            Authorization = o.Authorization.Trim(), Purpose = o.Purpose.Trim(), Target = target, Accounts = accounts,
+            PeriodLabel = periodLabel, AllHistory = o.AllHistory, StartUtc = start, EndUtc = end, Terms = terms,
+            ExcludeDomains = exclude, Withheld = withheld, CollectedUtc = meta.Collected, Operator = op, Workstation = ws,
+            Sources = sources.Select(s => new CaseSource
+            {
+                Account = s.Account, Browser = s.Browser, Profile = s.Profile, SignedIn = s.SignedIn,
+                Visits = s.Visits, Downloads = s.Downloads, Status = s.Status,
+            }).ToList(),
+            Errors = [.. cx.Errors],
+            EvidenceFiles = cx.Manifest.Count(m => m.Error is null),
+            EvidenceVerified = cx.Manifest.Count(m => m.CopyVerified == true),
+            RecordsReport = Path.GetFileName(report),
+        });
 
         var sb = new StringBuilder();
-        foreach (var name in new[] { Path.GetFileName(report), "visits.csv", "downloads.csv", "records.json", "evidence_manifest.json" })
+        foreach (var name in new[] { Path.GetFileName(report), "visits.csv", "downloads.csv", "records.json", "evidence_manifest.json", "case.json" })
         {
             var h = Util.Sha256File(Path.Combine(cx.Dir, name));
             sb.Append($"{h}  {name}\n");

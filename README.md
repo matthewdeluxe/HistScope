@@ -47,20 +47,52 @@ write-ahead logs that a plain file copy of the main database would miss.
 3. Choose **History to pull**: last 24 hours, 7/30/90 days, 12 months, all available history, or a custom range.
 4. Fill in the review details (employee, examiner, who authorized it), check the authorization box, and click
    **Start collection**.
-5. When it finishes, the app shows the collection's reference number. Use **Open report** or **Open case folder**.
+5. When it finishes, the app shows the collection's reference number. Click **Review and create report**, or use
+   **Open report** / **Open case folder**. To come back to a collection later, use **Review an earlier collection…**.
 
 Output goes to `Documents\HistScope Cases\<employee>\collection-<timestamp>\`, so repeat reviews of the same person
 stay together:
 
 ```
-HistScope_Report_<reference>.html   self-contained report (search, filter, sort, print)
-visits.csv / downloads.csv     exports for Excel
-records.json                   machine-readable export
-evidence\                      read-only copies of the source databases
-evidence_manifest.json         source paths, sizes, timestamps, SHA-256
-audit_log.txt                  timestamped chain-of-custody log
-report_hashes.txt              SHA-256 of every output file
+HistScope_Report_<reference>.html   records report: every record (search, filter, sort, print)
+HistScope_Summary_<reference>.pdf   management summary report (created from the review window)
+visits.csv / downloads.csv          exports for Excel
+records.json, case.json             machine-readable records and collection details
+observations.json                   the examiner's observations and report notes
+analysis\                           searches, sessions, domains and per-visit categories as CSV
+evidence\                           read-only copies of the source databases
+evidence_manifest.json              source paths, sizes, timestamps, SHA-256
+audit_log.txt                       timestamped chain-of-custody log (collection, observations, reports)
+report_hashes.txt, summary_hashes.txt   SHA-256 of every output file
 ```
+
+## Review and summary report
+
+The review window lists every visit with filters (direct user actions, search result pages, scope-term matches,
+outside working hours, cited records). Select one or more records and choose **Add observation** to write what they
+show. Each observation is saved immediately and recorded in the audit log. **Create PDF report** produces a
+paginated, management-ready PDF, marked CONFIDENTIAL on every page:
+
+1. Cover: employee, reference, report date, period, prepared by, authorized by
+2. Executive summary: calculated statements only, plus your optional summary, labelled as yours
+3. Scope and methodology: authorization, evidence source and integrity, profiles examined, settings, limitations
+4. Activity analysis: visits per day, a weekday × hour heatmap, working hours versus outside working hours
+5. Activity by site category: built-in category list plus your company and HR domains; unknown sites are *Uncategorized*, never guessed
+6. Most visited websites with percentages
+7. Searches recovered from Google, Bing, DuckDuckGo, Yahoo, YouTube, Amazon, Indeed, LinkedIn Jobs and others
+8. Notable activity, chosen by fixed rules: busiest days, largest browsing sessions, company/HR systems, scope-term matches, downloads
+9. Examiner's observations, each with its cited records reproduced as stored
+10. Recommendations, conclusion and signature block (prepared by, reviewed by, HR approval)
+
+HistScope calculates every figure itself. The only narrative a person writes is your summary and your observations.
+No data leaves the machine: the PDF is printed by Microsoft Edge (built into Windows) running headless with a
+throwaway profile. If your organization blocks headless Edge, the print-ready HTML is still saved and can be printed
+to PDF from any browser.
+
+**Analysis settings** (working hours and days, session gap, company domains, HR system domains) are in the review
+window and are saved per examiner in `%APPDATA%\HistScope\analysis.json`. Set your company domains once, so access to
+your own systems is identified. The built-in site categories are in
+[`HistScope.Core/categories.json`](HistScope.Core/categories.json).
 
 ## Command line
 
@@ -81,12 +113,23 @@ histscope.exe --computer TJONES --user tjones --days 30 --subject "Tom Jones" --
 | `--subject`, `--examiner`, `--authorization` | Required review details |
 | `--case REF` | Optional reference (e.g. an HR ticket) instead of the automatic one; also groups output under that name |
 | `--purpose`, `--out` | Neutral purpose statement and output folder |
+| `--pdf` | Also create the summary PDF right after collecting |
+
+To create or refresh the summary report for an existing collection, including observations made in the app:
+
+```bash
+histscope.exe summarize "Documents\HistScope Cases\Tom Jones\collection-20261119-083327" --company-domains contoso.com
+```
+
+Analysis options (`--work-hours 08:00-17:00`, `--workdays Mon-Fri`, `--company-domains`, `--hr-domains`,
+`--session-gap 30`) default to the saved settings. Add `--save-settings` to make them the new defaults, or
+`--no-pdf` to create only the HTML version.
 
 ## Project layout
 
 | Folder | What it is |
 |---|---|
-| `HistScope.Core` | The engine: browser discovery, evidence acquisition and hashing, Chromium/Gecko parsers, scoping, CSV/JSON export, HTML report (`ReportTemplate.html`) |
+| `HistScope.Core` | The engine: browser discovery, evidence acquisition and hashing, Chromium/Gecko parsers, scoping, CSV/JSON export, records report (`ReportTemplate.html`), analysis (`Analysis.cs`, `categories.json`), summary report and PDF (`SummaryReport.cs`, `PdfRenderer.cs`) |
 | `HistScope.App` | WinUI 3 app. Calls the engine in-process on a background thread and streams its audit log into the window |
 | `HistScope.Cli` | `histscope.exe` command line |
 | `tests` | Test-data generator |
@@ -107,6 +150,18 @@ This produces:
 Use `-Platform ARM64` for ARM devices. To regenerate the icon: `pwsh -File HistScope.App/Assets/make-icon.ps1`.
 
 ## Testing
+
+For the summary report, `tests/make_rich_fixture.py` builds a month of fictional activity for a user `tjones`
+(company systems on contoso.com, searches, job sites, shopping, ad redirects, evenings and weekends, phone-synced
+visits, downloads):
+
+```bash
+python tests/make_rich_fixture.py test-data/rich/Users
+```
+
+```bash
+dist\histscope-cli\histscope.exe --root test-data/rich/Users --user tjones --all-history --subject "Tom Jones" --examiner Test --authorization Test --company-domains contoso.com --out test-data/cases --pdf
+```
 
 `tests/make_fixture.py` builds fake Chrome, Edge and Firefox profiles (including a synced visit, redirects, a
 download, and Firefox data left in the WAL) so you can test without touching real browsing data. It's a
