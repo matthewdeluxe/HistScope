@@ -41,6 +41,26 @@ public sealed class AnalysisSettings
         File.WriteAllText(path, JsonSerializer.Serialize(this, CaseFile.Pretty), new UTF8Encoding(false));
     }
 
+    /// <summary>Reads a category list: one "domain,category" pair per line (CSV or tab-separated; a header row and
+    /// #comments are ignored). Typical source: a URL-category export from the organization's web filter.</summary>
+    public static List<(string Domain, string Category)> ReadCategoryList(string path)
+    {
+        var list = new List<(string, string)>();
+        foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#')) continue;
+            var parts = line.Split(line.Contains('\t') ? '\t' : ',', 2, StringSplitOptions.TrimEntries);
+            if (parts.Length != 2) continue;
+            var d = parts[0].Trim('"').ToLowerInvariant();
+            var c = parts[1].Trim('"');
+            if (d is "domain" or "host" or "site" or "url" || d.Length == 0 || c.Length == 0 || !d.Contains('.')) continue;
+            list.Add((d, c));
+        }
+        if (list.Count == 0) throw new HistScopeException($"No domain,category pairs were found in {path}.");
+        return list;
+    }
+
     private static readonly string[] DayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
     internal TimeSpan Start => ParseTime(WorkStart, "work start");

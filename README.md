@@ -32,12 +32,23 @@ write-ahead logs that a plain file copy of the main database would miss.
 | **Scope terms** | Terms are highlighted, never used to filter, so reviewers always see the surrounding activity. |
 | **Reviewer-safe report** | URLs are plain text, not links, so nobody revisits a site by accident. The report includes a "How to read this report" section, method, limitations, a per-day activity table, a domain summary, an evidence manifest, and signature lines. It prints cleanly. |
 | **Offline images** | Can point at the `Users` folder of a mounted forensic image instead of a live machine. |
+| **Workstation state** | Reads the target's Windows Security and System event logs (sign-in, sign-out, lock, unlock, screen saver, sleep, start-up) and records what the workstation was doing when each page loaded. A page recorded while the workstation was locked, asleep or signed out is very unlikely to be a deliberate visit. |
+| **How pages were reached** | Follows the browser's own link between visits, so each record shows how the page was reached: typed, bookmark, a search typed in the address bar, a link from a named page or search, a new tab, a link opened from another application (e.g. Outlook), or a redirect. |
+| **Evidence strength** | Every visit is rated **strong**, **moderate** or **weak** by fixed, published rules, with the reason printed beside it. |
+| **Automatic activity** | Flags start-up pages, restored tabs and pages that reload at a regular interval (dashboards, webmail), and lists extensions with access to every site. |
+| **Coverage and gaps** | Shows how far back each browser's history reaches, when browsing data was last cleared, days the account was signed in but no browsing was recorded, and sites seen in network logs but missing from the history. |
+| **Clock and tool checks** | Compares the target's clock with the examiner's at collection, notes system-time changes, and records the SHA-256 of HistScope itself. |
+| **Downloads** | Checks whether each downloaded file is still on the target and records its size, SHA-256 and Windows download mark (where it came from), without copying the file. |
 
 ## Requirements
 
 - **Admin workstation:** Windows 10 1809+ / Windows 11 (x64 or ARM64). Nothing else to install: the app and the
   command-line tool are self-contained, with .NET, the Windows App SDK and SQLite all bundled.
 - **Remote targets:** local admin rights on the target, the `C$` admin share, and File and Printer Sharing allowed through its firewall. Nothing gets installed on the target.
+  To read its event logs, HistScope copies `Security.evtx` and `System.evtx` over the share; if Windows has them locked it queries them
+  through the Remote Event Log Management service instead (allow it through the target's firewall) and saves what it read as evidence.
+- **Lock and unlock times** are only logged when *Audit Other Logon/Logoff Events* is enabled on the target (Group Policy:
+  Advanced Audit Policy > Logon/Logoff). Sign-in, sign-out, sleep and start-up are logged by default.
 - **Local collection of other users' profiles:** run as administrator.
 
 ## Using the app
@@ -56,11 +67,13 @@ stay together:
 ```
 HistScope_Report_<reference>.html   records report: every record (search, filter, sort, print)
 HistScope_Summary_<reference>.pdf   management summary report (created from the review window)
-visits.csv / downloads.csv          exports for Excel
+visits.csv / downloads.csv          exports for Excel (with arrived-via, workstation state and rating)
 records.json, case.json             machine-readable records and collection details
-observations.json                   the examiner's observations and report notes
-analysis\                           searches, sessions, domains and per-visit categories as CSV
-evidence\                           read-only copies of the source databases
+observations.json                   the examiner's observations, redactions and imported network logs
+analysis\                           searches, sessions, domains, per-visit categories, estimated time, automatic activity
+imports\network\                    web filter / proxy logs imported during review (read-only, hashed)
+evidence\                           read-only copies of the history databases, browser settings, extension
+                                    manifests and Windows event logs
 evidence_manifest.json              source paths, sizes, timestamps, SHA-256
 audit_log.txt                       timestamped chain-of-custody log (collection, observations, reports)
 report_hashes.txt, summary_hashes.txt   SHA-256 of every output file
@@ -68,23 +81,50 @@ report_hashes.txt, summary_hashes.txt   SHA-256 of every output file
 
 ## Review and summary report
 
-The review window lists every visit with filters (direct user actions, search result pages, scope-term matches,
-outside working hours, cited records). Select one or more records and choose **Add observation** to write what they
-show. Each observation is saved immediately and recorded in the audit log. **Create PDF report** produces a
-paginated, management-ready PDF, marked CONFIDENTIAL on every page:
+The review window lists every visit with its evidence rating, and filters for direct user actions, search result pages,
+scope-term matches, cited records, outside working hours, strong or weak evidence, visits while the workstation was
+locked/asleep/signed out, automatic activity and redacted records. Selecting a record shows how the page was reached,
+the workstation state and the reason for its rating.
 
-1. Cover: employee, reference, report date, period, prepared by, authorized by
-2. Executive summary: calculated statements only, plus your optional summary, labelled as yours
-3. Scope and methodology: authorization, evidence source and integrity, profiles examined, settings, limitations
-4. Activity analysis: visits per day, a weekday × hour heatmap, working hours versus outside working hours
-5. Activity by site category: built-in category list plus your company and HR domains; unknown sites are *Uncategorized*, never guessed
-6. Most visited websites with percentages
-7. Searches recovered from Google, Bing, DuckDuckGo, Yahoo, YouTube, Amazon, Indeed, LinkedIn Jobs and others
-8. Notable activity, chosen by fixed rules: busiest days, largest browsing sessions, company/HR systems, scope-term matches, downloads
-9. Examiner's observations, each with its cited records reproduced as stored
-10. Recommendations, conclusion and signature block (prepared by, reviewed by, HR approval)
+- **Add observation**: write what the selected records show, and optionally the other explanations you considered. Each
+  observation is saved immediately and recorded in the audit log.
+- **Redact**: hide selected records' addresses and titles from the summary report (for example health information outside
+  the review), with a reason. Times, counts and ratings stay; the evidence and the records report are not changed.
+- **Import network log**: add a web filter or proxy log (CSV, TSV or W3C) so the history can be checked against records
+  kept by a separate system. The file is copied into the collection and hashed.
+- **Import category list** (analysis settings): a CSV of `domain,category` pairs, e.g. exported from your web filter.
 
-HistScope calculates every figure itself. The only narrative a person writes is your summary and your observations.
+**Create PDF report** produces a paginated, management-ready PDF, marked CONFIDENTIAL on every page:
+
+1. Executive summary: calculated statements only, plus your optional summary, labelled as yours
+2. How to read the ratings: the evidence-strength scale and workstation states
+3. Scope and methodology: authorization, evidence and integrity, event logs, clock check, tool hash, redactions, network logs, limitations
+4. Activity analysis: visits per day by evidence strength, a weekday × hour heatmap, working hours, workstation state, estimated active time (a range, with its method)
+5. Activity by site category, with strong-evidence counts and estimated time; unknown sites are *Uncategorized*, never guessed
+6. Most visited websites, with the browser's own site-engagement score
+7. Searches, marking those confirmed as typed into the address bar
+8. How pages were reached, and the pages most often followed from
+9. Automatic and repeating activity, start-up settings and extensions
+10. Coverage and gaps: history range per profile, when it was last cleared, days signed in with no history, sign-in time
+11. Corroboration with network records (when a log was imported)
+12. Media playback from the browser's media history
+13. Notable activity: busiest days, largest sessions, company/HR systems, scope-term matches, downloads (still on disk? download mark)
+14. Examiner's observations, each with its cited records, their ratings and workstation state, and the other explanations considered
+15–17. Recommendations, conclusion and signature block (prepared by, reviewed by, HR approval)
+
+HistScope calculates every figure and rating itself, by fixed rules that are printed in the report. The only narrative a
+person writes is your summary, your observations and the explanations you considered.
+
+### Evidence strength
+
+| Rating | When |
+|---|---|
+| Strong | The browser recorded a direct action (typed address, bookmark, search, form) and nothing recorded points the other way. |
+| Moderate | A link, reload or page opened from another application: consistent with a click, but pages also open these ways on their own. |
+| Weak | Redirects, automatic or repeating loads, visits synced from another device, and anything recorded while the workstation was locked, asleep or signed out. |
+
+The estimated active time counts each strong or moderate visit until the next one, capped at 1 minute (low) and 10
+minutes (high), and stops at a lock, sleep or sign-out. It is shown as a range and is not a measurement.
 No data leaves the machine: the PDF is printed by Microsoft Edge (built into Windows) running headless with a
 throwaway profile. If your organization blocks headless Edge, the print-ready HTML is still saved and can be printed
 to PDF from any browser.
@@ -114,6 +154,8 @@ histscope.exe --computer TJONES --user tjones --days 30 --subject "Tom Jones" --
 | `--case REF` | Optional reference (e.g. an HR ticket) instead of the automatic one; also groups output under that name |
 | `--purpose`, `--out` | Neutral purpose statement and output folder |
 | `--pdf` | Also create the summary PDF right after collecting |
+| `--event-logs a,b` | Event logs exported from the target (`.evtx`, or XML from `wevtutil qe Security /f:xml`), for when its logs can't be read directly |
+| `--no-event-logs`, `--no-download-check` | Skip reading event logs, or checking downloaded files on the target |
 
 To create or refresh the summary report for an existing collection, including observations made in the app:
 
@@ -122,8 +164,12 @@ histscope.exe summarize "Documents\HistScope Cases\Tom Jones\collection-20261119
 ```
 
 Analysis options (`--work-hours 08:00-17:00`, `--workdays Mon-Fri`, `--company-domains`, `--hr-domains`,
-`--session-gap 30`) default to the saved settings. Add `--save-settings` to make them the new defaults, or
-`--no-pdf` to create only the HTML version.
+`--category-list file.csv`, `--session-gap 30`) default to the saved settings. Add `--save-settings` to make them the
+new defaults, or `--no-pdf` to create only the HTML version. `summarize` also accepts:
+
+- `--network-log proxy.csv [--network-user tjones] [--network-log-local]` to import a web filter / proxy log (times are
+  taken as UTC unless `--network-log-local` is given)
+- `--redact V000012,V000040 --reason "Health information outside the review"` to redact records from the summary
 
 ## Project layout
 
@@ -152,15 +198,23 @@ Use `-Platform ARM64` for ARM devices. To regenerate the icon: `pwsh -File HistS
 ## Testing
 
 For the summary report, `tests/make_rich_fixture.py` builds a month of fictional activity for a user `tjones`
-(company systems on contoso.com, searches, job sites, shopping, ad redirects, evenings and weekends, phone-synced
-visits, downloads):
+(company systems on contoso.com, typed searches and the results followed from them, job sites, shopping, ad redirects,
+an auto-refreshing dashboard left open through a locked lunch break, start-up pages, an extension, media history,
+evenings and weekends, phone-synced visits, downloads with a Windows download mark). It also writes `events.xml`
+(sign-in and lock events) and `proxy.csv` (a proxy log for two users):
 
 ```bash
 python tests/make_rich_fixture.py test-data/rich/Users
 ```
 
 ```bash
-dist\histscope-cli\histscope.exe --root test-data/rich/Users --user tjones --all-history --subject "Tom Jones" --examiner Test --authorization Test --company-domains contoso.com --out test-data/cases --pdf
+dist\histscope-cli\histscope.exe --root test-data/rich/Users --user tjones --all-history --subject "Tom Jones" --examiner Test --authorization Test --event-logs test-data/rich/events.xml --out test-data/cases
+```
+
+Then, with the collection folder that command printed:
+
+```bash
+dist\histscope-cli\histscope.exe summarize "<collection folder>" --company-domains contoso.com --network-log test-data/rich/proxy.csv --network-user tjones
 ```
 
 `tests/make_fixture.py` builds fake Chrome, Edge and Firefox profiles (including a synced visit, redirects, a
@@ -187,7 +241,9 @@ data, both produce byte-identical CSV exports and identical evidence hashes, rep
 These are also stated in every report:
 
 - Private/InPrivate/Incognito browsing, cleared history, and other devices aren't captured.
-- A record shows what the browser stored, not who was at the keyboard or why a page loaded.
+- A record shows what the browser stored, not who was at the keyboard or why a page loaded. Workstation state narrows
+  who could have been at the keyboard; it doesn't identify them.
+- Event logs can be overwritten when full, and lock events exist only if that auditing is enabled.
 - Firefox doesn't record whether a visit came from Sync.
 - Chromium visit durations include time a tab sat in the background.
 - Times come from the target's clock and are shown in the examiner's time zone.

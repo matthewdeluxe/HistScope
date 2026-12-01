@@ -38,6 +38,7 @@
             <StackPanel>
                 <TextBlock x:Name="HeaderTitle" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="HeaderInfo" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="HeaderRatings" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <Button Click="OpenRecords_Click" AutomationProperties.Name="Open records report">
@@ -57,7 +58,7 @@
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="440" />
+                <ColumnDefinition Width="460" />
             </Grid.ColumnDefinitions>
 
             <!-- Records -->
@@ -71,16 +72,21 @@
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="220" />
+                        <ColumnDefinition Width="300" />
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="SearchBox" PlaceholderText="Search title, address or website" TextChanged="Filter_Changed" />
-                    <ComboBox x:Name="FilterBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="Filter_Changed">
+                    <ComboBox x:Name="FilterBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="Filter_Changed" AutomationProperties.Name="Show">
                         <x:String>All visits</x:String>
                         <x:String>Direct user actions</x:String>
                         <x:String>Search result pages</x:String>
                         <x:String>Scope-term matches</x:String>
                         <x:String>Cited in observations</x:String>
                         <x:String>Outside working hours</x:String>
+                        <x:String>Strong evidence</x:String>
+                        <x:String>Weak evidence</x:String>
+                        <x:String>While locked, asleep or signed out</x:String>
+                        <x:String>Automatic or repeating</x:String>
+                        <x:String>Redacted</x:String>
                     </ComboBox>
                 </Grid>
 
@@ -91,13 +97,13 @@
                         <ColumnDefinition Width="128" />
                         <ColumnDefinition Width="170" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="100" />
+                        <ColumnDefinition Width="84" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="1" Text="Record" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock Grid.Column="2" Text="Local time" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock Grid.Column="3" Text="Website" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock Grid.Column="4" Text="Title" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Grid.Column="5" Text="Initiation" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Grid.Column="5" Text="Rating" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Grid>
 
                 <Border Grid.Row="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -113,16 +119,18 @@
                                         <ColumnDefinition Width="128" />
                                         <ColumnDefinition Width="170" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="100" />
+                                        <ColumnDefinition Width="84" />
                                     </Grid.ColumnDefinitions>
-                                    <FontIcon Glyph="&#xE7C1;" FontSize="12" Visibility="{x:Bind CitedVisibility}"
+                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="12" Visibility="{x:Bind MarkVisibility}"
                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                     <TextBlock Grid.Column="1" Text="{x:Bind Id}" FontFamily="Cascadia Mono, Consolas" FontSize="12" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="2" Text="{x:Bind Time}" FontSize="12" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="3" Text="{x:Bind Domain}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="4" Text="{x:Bind Title}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="5" Text="{x:Bind Init}" FontSize="12" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Border Grid.Column="5" CornerRadius="8" Padding="8,1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            Background="{x:Bind RatingBackground}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="{x:Bind RatingBorder}">
+                                        <TextBlock Text="{x:Bind Strength}" FontSize="11" FontWeight="SemiBold" Foreground="{x:Bind RatingForeground}" />
+                                    </Border>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -136,12 +144,18 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="2">
                         <TextBlock x:Name="CountText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock x:Name="DetailText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxLines="3" />
+                        <TextBlock x:Name="DetailText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" MaxLines="6"
+                                   AutomationProperties.Name="Record details" />
                     </StackPanel>
-                    <Button x:Name="AddObservationButton" Grid.Column="1" Click="AddObservation_Click" IsEnabled="False"
-                            VerticalAlignment="Top" AutomationProperties.Name="Add observation citing the selected records">
-                        <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE710;" FontSize="14" /><TextBlock Text="Add observation" /></StackPanel>
-                    </Button>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
+                        <Button x:Name="RedactButton" Click="Redact_Click" IsEnabled="False" AutomationProperties.Name="Redact the selected records from the summary report">
+                            <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE72E;" FontSize="14" /><TextBlock Text="Redact" /></StackPanel>
+                        </Button>
+                        <Button x:Name="AddObservationButton" Click="AddObservation_Click" IsEnabled="False"
+                                AutomationProperties.Name="Add observation citing the selected records">
+                            <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE710;" FontSize="14" /><TextBlock Text="Add observation" /></StackPanel>
+                        </Button>
+                    </StackPanel>
                 </Grid>
             </Grid>
 
@@ -152,7 +166,7 @@
                     <StackPanel Spacing="14">
                         <TextBlock Text="Observations" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <TextBlock Style="{StaticResource Hint}"
-                                   Text="Select one or more records, then Add observation. State what the records show; leave intent and policy conclusions to HR. Each observation appears in the report with the records it cites." />
+                                   Text="Select one or more records, then Add observation. State what the records show and note other explanations you considered; leave intent and policy conclusions to HR. Prefer records rated strong." />
                         <TextBlock x:Name="NoObservations" Text="No observations yet." Style="{StaticResource BodyTextBlockStyle}"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <ItemsControl x:Name="ObservationsList">
@@ -174,7 +188,8 @@
                                                 </StackPanel>
                                             </Grid>
                                             <TextBlock Text="{x:Bind Text}" TextWrapping="Wrap" />
-                                            <TextBlock Text="{x:Bind Cites}" Style="{StaticResource Hint}" />
+                                            <TextBlock Text="{x:Bind Alternatives}" TextWrapping="Wrap" Style="{StaticResource Hint}" Visibility="{x:Bind AlternativesVisibility}" />
+                                            <TextBlock Text="{x:Bind Cites}" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>
@@ -186,6 +201,38 @@
                                  PlaceholderText="Shown in the executive summary, labelled as written by you." LostFocus="Notes_LostFocus" />
                         <TextBox x:Name="DepartmentBox" Header="Your title / department (optional)" PlaceholderText="e.g. IT Security" LostFocus="Notes_LostFocus" />
                         <TextBox x:Name="ReviewedByBox" Header="Reviewed by (optional)" PlaceholderText="Name printed on the signature line" LostFocus="Notes_LostFocus" />
+
+                        <Expander x:Name="NetworkExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Network records and redactions">
+                            <StackPanel Spacing="10">
+                                <TextBlock Style="{StaticResource Hint}"
+                                           Text="Import a web filter or proxy log (CSV, TSV or W3C) to check the history against records kept by a separate system. The file is copied into the case folder, hashed and recorded in the audit log." />
+                                <TextBlock x:Name="NetworkText" TextWrapping="Wrap" Style="{StaticResource BodyTextBlockStyle}" />
+                                <Button Click="ImportNetwork_Click" AutomationProperties.Name="Import network log">
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE968;" FontSize="14" /><TextBlock Text="Import network log…" /></StackPanel>
+                                </Button>
+                                <TextBlock Text="Redactions" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,0" />
+                                <TextBlock Style="{StaticResource Hint}"
+                                           Text="Redacted records keep their time and rating in the summary report, but their address and title are replaced. The evidence and the records report are not changed." />
+                                <TextBlock x:Name="NoRedactions" Text="No records redacted." Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <ItemsControl x:Name="RedactionsList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="local:RedactionRow">
+                                            <Grid ColumnSpacing="8" Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{x:Bind Text}" TextWrapping="Wrap" />
+                                                <Button Grid.Column="1" Tag="{x:Bind Index}" Click="RemoveRedaction_Click" Padding="6,2"
+                                                        AutomationProperties.Name="{x:Bind RemoveLabel}" ToolTipService.ToolTip="Remove redaction">
+                                                    <FontIcon Glyph="&#xE74D;" FontSize="12" />
+                                                </Button>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Expander>
 
                         <Expander x:Name="SettingsExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Analysis settings">
                             <StackPanel Spacing="10">
@@ -200,7 +247,12 @@
                                          PlaceholderText="One per line, e.g. contoso.com (subdomains included)" />
                                 <TextBox x:Name="HrBox" Header="HR / payroll systems (domains)" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48"
                                          PlaceholderText="Added to the built-in list, e.g. contoso.bamboohr.com" />
-                                <TextBlock Style="{StaticResource Hint}" Text="Saved for your future reports when you create a PDF." />
+                                <TextBlock x:Name="CategoriesText" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Click="ImportCategories_Click" AutomationProperties.Name="Import category list" Content="Import category list…" />
+                                    <Button x:Name="ClearCategoriesButton" Click="ClearCategories_Click" Content="Clear" AutomationProperties.Name="Clear imported categories" />
+                                </StackPanel>
+                                <TextBlock Style="{StaticResource Hint}" Text="A category list is a CSV of domain,category pairs, e.g. exported from your web filter. Saved for your future reports when you create a PDF." />
                             </StackPanel>
                         </Expander>
                     </StackPanel>

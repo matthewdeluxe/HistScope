@@ -22,6 +22,14 @@ public sealed class CollectionOptions
     public List<string> Terms { get; set; } = [];
     public List<string> ExcludeDomains { get; set; } = [];
 
+    /// <summary>Event log files exported from the target (.evtx, or XML from wevtutil / Event Viewer), used when the
+    /// target's own logs can't be read directly. They are copied into the evidence folder like any other source.</summary>
+    public List<string> EventLogFiles { get; set; } = [];
+    /// <summary>Read the target's Windows event logs (sign-in, lock, sleep) to show whether the workstation was in use.</summary>
+    public bool ReadEventLogs { get; set; } = true;
+    /// <summary>Check whether downloaded files still exist on the target, and record their hash and download origin.</summary>
+    public bool CheckDownloads { get; set; } = true;
+
     /// <summary>Optional external reference (HR ticket, matter number). When blank, a reference such as
     /// HS-20261119-081502 is assigned from the collection start time.</summary>
     public string CaseId { get; set; } = "";
@@ -64,6 +72,26 @@ internal sealed class Visit
     public string Domain { get; set; } = "";
     public List<string> Match { get; set; } = [];
     public string Id { get; set; } = "";
+
+    // ---- navigation, as stored by the browser
+    public string SourceKey { get; init; } = "";  // identifies the database the visit came from
+    public long NativeId { get; init; }           // the browser's own visit id
+    public long FromNativeId { get; init; }       // referring visit (0 = none)
+    public string FromUrl { get; set; } = "";     // address of the referring visit, if recorded
+    public string OpenerUrl { get; set; } = "";   // page that opened this one in a new tab (Chromium)
+    public string ExternalReferrer { get; set; } = "";
+    public bool FromOtherApp { get; init; }       // opened by another application (e.g. an email link)
+    public bool HomePage { get; init; }           // the browser's home or start-up page
+    public uint CoreTransition { get; init; } = 99;
+    public string TypedSearch { get; init; } = "";  // term from the browser's own typed-search table
+
+    // ---- interpretation (set after collection, from fixed rules)
+    public string FromId { get; set; } = "";
+    public string ArrivedVia { get; set; } = "";
+    public string Presence { get; set; } = Interpretation.NotChecked;
+    public string Automation { get; set; } = "";
+    public string Strength { get; set; } = "";
+    public string StrengthReason { get; set; } = "";
 }
 
 internal sealed class Download
@@ -79,6 +107,15 @@ internal sealed class Download
     public string Domain { get; set; } = "";
     public List<string> Match { get; set; } = [];
     public string Id { get; set; } = "";
+    public bool? Opened { get; init; }
+    public string Danger { get; init; } = "";
+    // ---- checked on the target after collection
+    public string FileNow { get; set; } = "Not checked";
+    public long? SizeNow { get; set; }
+    public string Sha256 { get; set; } = "";
+    public string ZoneId { get; set; } = "";
+    public string ZoneHostUrl { get; set; } = "";
+    public string ZoneReferrer { get; set; } = "";
 }
 
 internal sealed class SourceInfo
@@ -88,9 +125,14 @@ internal sealed class SourceInfo
     public string Profile { get; init; } = "";
     public string ProfileDir { get; init; } = "";
     public string SignedIn { get; init; } = "";
+    public bool Chromium { get; init; }
     public int Visits { get; set; }
     public int Downloads { get; set; }
     public string Status { get; set; } = "OK";
+    public DateTime? EarliestUtc { get; set; }
+    public DateTime? LatestUtc { get; set; }
+    public long VisitsInDatabase { get; set; }
+    public ProfileExtras Extras { get; set; } = new();
 }
 
 internal sealed class ManifestEntry

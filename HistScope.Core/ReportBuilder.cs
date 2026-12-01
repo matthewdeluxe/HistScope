@@ -33,8 +33,12 @@ internal static class ReportBuilder
 
     private sealed class Agg { public int N, U; public DateTime First, Last; public double Dur; }
 
+    /// <summary>Examiner-local wall-clock time as milliseconds, for the timeline script (which then reads it as UTC,
+    /// so labels match the times in the tables whatever the viewer's own time zone).</summary>
+    private static long LocalMs(DateTime utc) => (long)(DateTime.SpecifyKind(ToLocal(utc), DateTimeKind.Utc) - UnixEpoch).TotalMilliseconds;
+
     public static string Build(CaseContext cx, CollectionOptions o, ReportMeta meta, List<Visit> visits,
-                               List<Download> downloads, List<SourceInfo> sources, int excluded)
+                               List<Download> downloads, List<SourceInfo> sources, int excluded, CaseInfo info)
     {
         var counts = Browsers.InitOrder.ToDictionary(k => k, _ => 0);
         foreach (var v in visits) counts[v.Init] = counts.GetValueOrDefault(v.Init) + 1;
@@ -71,14 +75,26 @@ internal static class ReportBuilder
             ("Privacy exclusion rules", meta.Exclude.Count > 0 ? $"{string.Join(", ", meta.Exclude)} - {excluded} record(s) withheld" : "(none)"),
             ("Collected", $"{LocalStr(meta.Collected)} by {meta.Operator} on {meta.Workstation}"),
             ("Times shown in", $"Examiner workstation time zone ({LocalTzName()}); UTC also given"),
-            ("Tool", $"HistScope {Engine.Version}, .NET {Environment.Version}"),
+            ("Target clock", $"{info.Clock.Method}. {info.Clock.Note}".Trim()),
+            ("Windows event logs", info.EventLogs.Status switch
+            {
+                "Not requested" => "Not read",
+                _ => $"{info.EventLogs.Status}: " + string.Join("; ", info.EventLogs.Sources.Select(s => s.Error.Length > 0 ? $"{s.Name} not read ({s.Error})" : $"{s.Name}, {s.Events} relevant events")) +
+                     (info.EventLogs.Note.Length > 0 ? ". " + info.EventLogs.Note : ""),
+            }),
+            ("Tool", $"HistScope {Engine.Version}, .NET {Environment.Version}; {Path.GetFileName(info.Tool.Executable)} SHA-256 {info.Tool.Sha256}"),
         ];
         var caseHtml = string.Concat(caseRows.Select(r => $"<tr><th>{Esc(r.Item1)}</th><td>{Esc(r.Item2)}</td></tr>"));
 
         (string, int)[] stat =
         [
             ("Visits in scope", visits.Count), ("Unique domains", domains.Count),
-            ("Recorded as user action", counts["User action"]), ("Undetermined", counts["Undetermined"]),
+            ("Strong evidence", visits.Count(v => v.Strength == Interpretation.Strong)),
+            ("Moderate evidence", visits.Count(v => v.Strength == Interpretation.Moderate)),
+            ("Weak evidence", visits.Count(v => v.Strength == Interpretation.Weak)),
+            ("While locked, asleep or signed out", visits.Count(v => Interpretation.IsAdverse(v.Presence))),
+            ("Automatic or repeating", visits.Count(v => v.Automation.Length > 0)),
+            ("Recorded as user action", counts["User action"]),
             ("Redirect / automatic", counts["Redirect"] + counts["Automatic"]),
             ("Synced from other devices", synced), ("Downloads", downloads.Count), ("Matching scope terms", matched),
         ];
@@ -104,12 +120,38 @@ internal static class ReportBuilder
             }), "num sortable");
 
         var dlTbl = downloads.Count == 0 ? "<p>No downloads recorded in the review period.</p>" : Table(
-            ["Record", "Local time", "Account", "Browser / profile", "Saved as", "Download URL", "From page", "Size", "State", "Scope term"],
+            ["Record", "Local time", "Account", "Browser / profile", "Saved as", "Download URL", "From page", "Size", "State",
+             "File on target now", "Windows download mark", "Scope term"],
             downloads.Select(d => new[]
             {
                 Esc(d.Id), Esc(LocalStr(d.When)), Esc(d.Ctx.Account), Esc($"{d.Ctx.Browser} / {d.Ctx.Profile}"), Esc(d.File),
                 $"<span class=\"url\">{Esc(d.Url)}</span>", $"<span class=\"url\">{Esc(d.Page)}</span>",
-                d.Size != 0 ? N0(d.Size) : "-", Esc(d.State), Esc(string.Join(", ", d.Match)),
+                d.Size != 0 ? N0(d.Size) : "-",
+                Esc(d.State + (d.Opened == true ? "; opened from browser" : "") + (d.Danger.Length > 0 ? $"; warning: {d.Danger}" : "")),
+                Esc(d.FileNow) + (d.Sha256.Length == 64 ? $"<br><code>{Esc(d.Sha256)}</code>" : d.Sha256.Length > 0 ? $"<br>{Esc(d.Sha256)}" : ""),
+                d.ZoneId.Length == 0 ? "-" : Esc($"Zone {d.ZoneId}") + (d.ZoneHostUrl.Length > 0 ? $"<br><span class=\"url\">{Esc(d.ZoneHostUrl)}</span>" : ""),
+                Esc(string.Join(", ", d.Match)),
+            }));
+
+        // Browser profiles: how far back history reaches, start-up behaviour, extensions.
+        var profTbl = sources.Count == 0 ? "<p>No browser profiles found.</p>" : Table(
+            ["Browser / profile", "Oldest record (local)", "Newest record (local)", "Visits held", "History last cleared", "When the browser starts", "Start-up pages", "Notes"],
+            sources.Select(s => new[]
+            {
+                Esc($"{s.Browser} / {s.Profile} ({s.Account})"), s.EarliestUtc is { } e ? Esc(LocalStr(e)) : "-", s.LatestUtc is { } l ? Esc(LocalStr(l)) : "-",
+                N0(s.VisitsInDatabase), s.Extras.LastClearedUtc is { } lc ? Esc(LocalStr(lc)) : "Not recorded", Esc(s.Extras.StartupSetting),
+                $"<span class=\"url\">{Esc(string.Join(" ", s.Extras.StartupUrls))}</span>",
+                Esc(string.Join(" ", s.Extras.Notes.Append(s.Chromium ? "Chromium browsers keep about 90 days of history." : "")
+                                                   .Append(s.Extras.MediaHistoryStatus.Length > 0 ? $"Media History: {s.Extras.MediaHistoryStatus}." : ""))),
+            }), "num");
+        var exts = sources.SelectMany(s => s.Extras.Extensions.Select(e => (s, e))).ToList();
+        var extTbl = exts.Count == 0 ? "<p>No user-installed extensions recorded.</p>" : Table(
+            ["Browser / profile", "Extension", "ID", "Version", "Enabled", "Installed (local)", "Source", "Access to all websites"],
+            exts.Select(p => new[]
+            {
+                Esc($"{p.s.Browser} / {p.s.Profile}"), Esc(p.e.Name), $"<code>{Esc(p.e.Id)}</code>", Esc(p.e.Version),
+                p.e.Enabled switch { true => "Yes", false => "No", null => "?" }, p.e.InstalledUtc is { } it ? Esc(LocalStr(it)) : "-", Esc(p.e.Source),
+                p.e.AllSites ? "Yes" : "No",
             }));
 
         var manTbl = Table(["Source file", "Evidence copy", "Size", "Source modified (UTC)", "SHA-256", "Copy verified", "Source stable"],
@@ -136,11 +178,36 @@ internal static class ReportBuilder
                 w.WriteString("ti", v.Title); w.WriteString("url", v.Url); w.WriteString("d", v.Domain);
                 w.WriteString("nav", v.Nav); w.WriteString("i", v.Init); w.WriteString("o", v.Origin);
                 w.WriteNumber("du", v.Duration); w.WriteString("m", string.Join(", ", v.Match));
+                w.WriteString("via", v.ArrivedVia + (v.FromId.Length > 0 ? $" ({v.FromId})" : "")); w.WriteString("p", v.Presence);
+                w.WriteString("s", v.Strength); w.WriteString("why", v.StrengthReason); w.WriteString("au", v.Automation);
+                w.WriteNumber("lm", LocalMs(v.When));
                 w.WriteEndObject();
             }
             w.WriteEndArray();
         }
         var dataJson = Encoding.UTF8.GetString(json.ToArray());
+
+        // Workstation state intervals for the timeline (local wall-clock milliseconds, like "lm" above).
+        var pj = new MemoryStream();
+        using (var w = new Utf8JsonWriter(pj, new JsonWriterOptions { Encoder = Engine.JsonOpts.Encoder }))
+        {
+            w.WriteStartObject();
+            var tlFrom = o.AllHistory ? (visits.Count > 0 ? visits[0].When : meta.Start) : meta.Start;
+            var tlTo = o.AllHistory ? (visits.Count > 0 ? visits[^1].When.AddMinutes(1) : meta.End) : (meta.End < meta.Collected ? meta.End : meta.Collected);
+            w.WriteNumber("from", LocalMs(tlFrom));
+            w.WriteNumber("to", LocalMs(tlTo));
+            w.WriteStartArray("p");
+            foreach (var p in info.Presence)
+            {
+                w.WriteStartObject();
+                w.WriteString("a", p.Account); w.WriteString("st", p.State);
+                w.WriteNumber("s", LocalMs(p.StartUtc)); w.WriteNumber("e", LocalMs(p.EndUtc));
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+        var presenceJson = Encoding.UTF8.GetString(pj.ToArray());
 
         string Opts(IEnumerable<string> vals) => string.Concat(vals.Select(x => $"<option>{Esc(x)}</option>"));
         var values = new Dictionary<string, string>
@@ -154,6 +221,12 @@ internal static class ReportBuilder
             ["DAYS"] = dayTbl,
             ["DOMAINS"] = domTbl,
             ["DOWNLOADS"] = dlTbl,
+            ["PROFILES"] = profTbl,
+            ["EXTENSIONS"] = extTbl,
+            ["PRESENCE"] = presenceJson,
+            ["STRENGTH_OPTS"] = Opts(Interpretation.StrengthOrder),
+            ["STATE_OPTS"] = Opts(visits.Select(v => v.Presence).Distinct().OrderBy(x => Array.IndexOf(Interpretation.StateOrder, x))),
+            ["SCALE"] = string.Concat(Interpretation.StrengthScale.Select(x => $"<li><b>{Esc(x.Level)}</b>: {Esc(x.Meaning)}</li>")),
             ["MANIFEST"] = manTbl,
             ["ERRORS"] = errs,
             ["BROWSER_OPTS"] = Opts(visits.Select(v => $"{v.Ctx.Browser} / {v.Ctx.Profile}").Distinct().Order(StringComparer.Ordinal)),

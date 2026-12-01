@@ -174,7 +174,16 @@ internal static class Browsers
         return cmd.ExecuteReader();
     }
 
-    public static (List<Visit>, List<Download>) ParseChromium(string db, DateTime start, DateTime end, RecordContext ctx)
+    public sealed record Parsed(List<Visit> Visits, List<Download> Downloads, DateTime? Earliest, DateTime? Latest, long Count, int TypedSearches);
+
+    private const uint CrHomePage = 0x04000000, CrFromApi = 0x08000000;
+    private static readonly Dictionary<long, string> CrDanger = new()
+    {
+        [1] = "Dangerous file type", [2] = "Dangerous site", [3] = "Dangerous content", [4] = "Possibly dangerous content",
+        [5] = "Uncommon file", [6] = "Warned; user chose to keep it", [7] = "Dangerous host", [8] = "Possibly unwanted software",
+    };
+
+    public static Parsed ParseChromium(string db, DateTime start, DateTime end, RecordContext ctx, string sourceKey)
     {
         var visits = new List<Visit>();
         var downloads = new List<Download>();
@@ -185,7 +194,14 @@ internal static class Browsers
         var dur = vc.Contains("visit_duration") ? "v.visit_duration" : "0";
         var orig = vc.Contains("originator_cache_guid") ? "v.originator_cache_guid" : "''";
         var src = TableExists(con, "visit_source") ? "(SELECT s.source FROM visit_source s WHERE s.id=v.id)" : "NULL";
-        var q = $"SELECT u.url, u.title, v.visit_time, v.transition, {dur}, {orig}, {src}, u.visit_count, u.typed_count " +
+        var from = vc.Contains("from_visit") ? "v.from_visit" : "0";
+        var fromUrl = vc.Contains("from_visit") ? "(SELECT fu.url FROM visits fv JOIN urls fu ON fu.id=fv.url WHERE fv.id=v.from_visit)" : "''";
+        var opener = vc.Contains("opener_visit") ? "(SELECT ou.url FROM visits ov JOIN urls ou ON ou.id=ov.url WHERE ov.id=v.opener_visit)" : "''";
+        var extRef = vc.Contains("external_referrer_url") ? "v.external_referrer_url" : "''";
+        var hasTerms = TableExists(con, "keyword_search_terms");
+        var term = hasTerms ? "(SELECT k.term FROM keyword_search_terms k WHERE k.url_id=u.id LIMIT 1)" : "''";
+        var q = $"SELECT u.url, u.title, v.visit_time, v.transition, {dur}, {orig}, {src}, u.visit_count, u.typed_count, " +
+                $"v.id, {from}, {fromUrl}, {opener}, {extRef}, {term} " +
                 "FROM visits v JOIN urls u ON u.id=v.url WHERE v.visit_time>=$a AND v.visit_time<$b ORDER BY v.visit_time";
         using (var r = Query(con, q, a, b))
         {
@@ -203,6 +219,9 @@ internal static class Browsers
                 {
                     Ctx = ctx, When = when, Url = S(r, 0), Title = S(r, 1), Nav = nav, Init = init, Origin = origin,
                     Duration = Math.Round(L(r, 4) / 1e6, 1, MidpointRounding.ToEven), VisitCount = L(r, 7), TypedCount = L(r, 8),
+                    SourceKey = sourceKey, NativeId = L(r, 9), FromNativeId = L(r, 10), FromUrl = S(r, 11), OpenerUrl = S(r, 12),
+                    ExternalReferrer = S(r, 13), TypedSearch = S(r, 14),
+                    FromOtherApp = (tr & CrFromApi) != 0, HomePage = (tr & CrHomePage) != 0, CoreTransition = tr & 0xFF,
                 });
             }
         }
@@ -212,10 +231,12 @@ internal static class Browsers
             var dc = Columns(con, "downloads");
             var mime = dc.Contains("mime_type") ? "d.mime_type" : "''";
             var tab = dc.Contains("tab_url") ? "d.tab_url" : "''";
+            var opened = dc.Contains("opened") ? "d.opened" : "NULL";
+            var danger = dc.Contains("danger_type") ? "d.danger_type" : "NULL";
             var chain = TableExists(con, "downloads_url_chains")
                 ? "(SELECT c.url FROM downloads_url_chains c WHERE c.id=d.id ORDER BY c.chain_index DESC LIMIT 1)" : "''";
             var dq = $"SELECT d.target_path, d.start_time, d.received_bytes, d.total_bytes, d.state, {mime}, {tab}, " +
-                     $"d.referrer, {chain} FROM downloads d WHERE d.start_time>=$a AND d.start_time<$b ORDER BY d.start_time";
+                     $"d.referrer, {chain}, {opened}, {danger} FROM downloads d WHERE d.start_time>=$a AND d.start_time<$b ORDER BY d.start_time";
             using var r = Query(con, dq, a, b);
             while (r.Read())
             {
@@ -230,20 +251,41 @@ internal static class Browsers
                     Size = total != 0 ? total : L(r, 2),
                     State = state is { } st && CrDlState.TryGetValue(st, out var sn) ? sn : (state?.ToString(Util.Inv) ?? "None"),
                     Mime = S(r, 5),
+                    Opened = LN(r, 9) is { } op ? op != 0 : null,
+                    Danger = LN(r, 10) is { } dg && CrDanger.TryGetValue(dg, out var dn) ? dn : "",
                 });
             }
         }
-        return (visits, downloads);
+
+        var (first, last, count) = Extent(con, "SELECT MIN(visit_time), MAX(visit_time), COUNT(*) FROM visits WHERE visit_time>0", Util.WebKitEpoch);
+        var typed = 0;
+        if (hasTerms)
+        {
+            using var cmd = con.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM keyword_search_terms";
+            typed = Convert.ToInt32(cmd.ExecuteScalar(), Util.Inv);
+        }
+        return new Parsed(visits, downloads, first, last, count, typed);
     }
 
-    public static (List<Visit>, List<Download>) ParseGecko(string db, DateTime start, DateTime end, RecordContext ctx)
+    private static (DateTime?, DateTime?, long) Extent(SqliteConnection con, string sql, DateTime epoch)
+    {
+        using var cmd = con.CreateCommand();
+        cmd.CommandText = sql;
+        using var r = cmd.ExecuteReader();
+        if (!r.Read() || r.IsDBNull(0)) return (null, null, 0);
+        return (Util.FromMicros(L(r, 0), epoch), Util.FromMicros(L(r, 1), epoch), L(r, 2));
+    }
+
+    public static Parsed ParseGecko(string db, DateTime start, DateTime end, RecordContext ctx, string sourceKey)
     {
         var visits = new List<Visit>();
         var downloads = new List<Download>();
         using var con = Open(db);
         long a = Util.ToMicros(start, Util.UnixEpoch), b = Util.ToMicros(end, Util.UnixEpoch);
 
-        const string q = "SELECT p.url, p.title, v.visit_date, v.visit_type, p.visit_count, p.typed " +
+        const string q = "SELECT p.url, p.title, v.visit_date, v.visit_type, p.visit_count, p.typed, v.id, v.from_visit, " +
+                         "(SELECT fp.url FROM moz_historyvisits fv JOIN moz_places fp ON fp.id=fv.place_id WHERE fv.id=v.from_visit) " +
                          "FROM moz_historyvisits v JOIN moz_places p ON p.id=v.place_id " +
                          "WHERE v.visit_date>=$a AND v.visit_date<$b ORDER BY v.visit_date";
         using (var r = Query(con, q, a, b))
@@ -257,6 +299,8 @@ internal static class Browsers
                 {
                     Ctx = ctx, When = when, Url = S(r, 0), Title = S(r, 1), Nav = nav, Init = init,
                     Origin = "Not recorded by browser", Duration = 0, VisitCount = L(r, 4), TypedCount = L(r, 5),
+                    SourceKey = sourceKey, NativeId = L(r, 6), FromNativeId = L(r, 7), FromUrl = S(r, 8),
+                    CoreTransition = vt switch { 1 or 8 => 0, 2 => 1, 3 => 2, 4 => 3, 9 => 8, _ => 99 },
                 });
             }
         }
@@ -275,6 +319,7 @@ internal static class Browsers
                 downloads.Add(new Download { Ctx = ctx, When = when, File = f, Url = S(r, 0), State = "Recorded" });
             }
         }
-        return (visits, downloads);
+        var (first, last, count) = Extent(con, "SELECT MIN(visit_date), MAX(visit_date), COUNT(*) FROM moz_historyvisits WHERE visit_date>0", Util.UnixEpoch);
+        return new Parsed(visits, downloads, first, last, count, 0);
     }
 }

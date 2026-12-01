@@ -35,15 +35,26 @@ review:
   --out DIR                Output folder (default: .\HistScope Cases). Collections are grouped
                            by employee name, or by --case when given.
   --pdf                    Also create the summary PDF report after collecting
+workstation context:
+  --event-logs A,B         Event logs exported from the target (.evtx, or XML from wevtutil qe /f:xml), used
+                           when its own logs can't be read directly (e.g. a disk image without a Windows folder)
+  --no-event-logs          Don't read the target's Windows event logs (sign-in, lock, sleep)
+  --no-download-check      Don't check whether downloaded files are still on the target
 
 summary report:  histscope summarize <collection folder> [analysis options] [--no-pdf]
   Builds HistScope_Summary_<reference>.pdf (and .html) from a collection, including any observations
   the examiner recorded in the app. Needs Microsoft Edge (built into Windows) to create the PDF.
+  --network-log FILE       Import a web filter / proxy log (CSV, TSV or W3C) to corroborate the history.
+                           It is copied into the collection and hashed. Times are taken as UTC unless
+  --network-log-local      is given. --network-user NAME keeps only rows whose user contains NAME.
+  --redact IDS --reason R  Redact records (e.g. V000012,V000040) from the summary report, with a reason
 analysis options (default to the settings saved in %APPDATA%\HistScope\analysis.json):
   --work-hours HH:MM-HH:MM Working hours, e.g. 08:00-17:00
   --workdays DAYS          e.g. Mon-Fri or Mon,Tue,Thu
   --company-domains A,B    Your organization's own systems (intranet, line-of-business apps), or @file
   --hr-domains A,B         HR / payroll systems in addition to the built-in list, or @file
+  --category-list FILE     CSV of domain,category pairs (e.g. exported from your web filter) to add to
+                           or override the built-in site categories
   --session-gap MINUTES    Gap that separates browsing sessions (default 30)
   --save-settings          Save these analysis options as the new defaults
 """;
@@ -58,8 +69,40 @@ try
 
     if (rest.Length > 0 && rest[0] == "summarize")
     {
-        if (rest.Length != 2) throw new UsageException("summarize takes one argument: the collection folder");
-        var lc = LoadedCase.Open(rest[1]);
+        string? netLog = null, netUser = null, redact = null, reason = null;
+        var netLocal = false;
+        var folder = new List<string>();
+        for (var k = 1; k < rest.Length; k++)
+        {
+            var a = rest[k];
+            string Val() => k + 1 < rest.Length ? rest[++k] : throw new UsageException($"argument {a}: expected one argument");
+            switch (a)
+            {
+                case "--network-log": netLog = Val(); break;
+                case "--network-user": netUser = Val(); break;
+                case "--network-log-local": netLocal = true; break;
+                case "--redact": redact = Val(); break;
+                case "--reason": reason = Val(); break;
+                default: folder.Add(a); break;
+            }
+        }
+        if (folder.Count != 1) throw new UsageException("summarize takes one collection folder");
+        var lc = LoadedCase.Open(folder[0]);
+        if (netLog is not null)
+        {
+            var r = NetworkLog.Import(lc, netLog, !netLocal, netUser ?? "");
+            Console.WriteLine($"Imported network log: {r.Rows:N0} rows ({r.Format}), {r.File}");
+        }
+        if (redact is not null)
+        {
+            if (string.IsNullOrWhiteSpace(reason)) throw new UsageException("--redact needs --reason");
+            var ids = redact.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(x => x.ToUpperInvariant()).ToList();
+            var known = lc.Visits.Select(v => v.Id).ToHashSet();
+            if (ids.FirstOrDefault(x => !known.Contains(x)) is { } bad) throw new HistScopeException($"Record {bad} is not in this collection.");
+            lc.Notes.Redactions.Add(new Redaction { Records = ids, Reason = reason.Trim(), AddedUtc = DateTime.UtcNow });
+            lc.SaveNotes();
+            lc.Audit($"REDACTION added for {string.Join(", ", ids)}: {reason.Trim()}");
+        }
         return Summarize(lc, settings, !noPdf);
     }
 
@@ -113,6 +156,9 @@ static (AnalysisSettings Settings, bool Pdf, bool NoPdf, string[] Remaining) Par
             case "--workdays": s.WorkDays = AnalysisSettings.ParseDays(Val()); break;
             case "--company-domains": s.CompanyDomains = Lists.Split(Val()); break;
             case "--hr-domains": s.HrDomains = Lists.Split(Val()); break;
+            case "--category-list":
+                foreach (var (d, c) in AnalysisSettings.ReadCategoryList(Val())) s.CustomCategories[d] = c;
+                break;
             case "--session-gap":
                 var g = Val();
                 s.SessionGapMinutes = int.TryParse(g, out var m) ? m : throw new UsageException($"argument --session-gap: invalid number: '{g}'");
@@ -157,6 +203,9 @@ static CollectionOptions Parse(string[] argv)
             case "--subject": o.Subject = Val(); break;
             case "--purpose": o.Purpose = Val(); break;
             case "--out": o.OutDir = Val(); break;
+            case "--event-logs": o.EventLogFiles = Val().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList(); break;
+            case "--no-event-logs": o.ReadEventLogs = false; break;
+            case "--no-download-check": o.CheckDownloads = false; break;
             default: throw new UsageException($"unrecognized argument: {a}");
         }
     }

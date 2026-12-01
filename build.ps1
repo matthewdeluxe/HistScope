@@ -5,11 +5,15 @@ param([ValidateSet('x64', 'ARM64')][string]$Platform = 'x64')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-# A stale MSBuildSDKsPath (e.g. left behind by an uninstalled scoop .NET) breaks SDK resolution.
-if ($env:MSBuildSDKsPath -and -not (Test-Path $env:MSBuildSDKsPath)) {
-    Write-Warning "Ignoring stale MSBuildSDKsPath: $env:MSBuildSDKsPath"
-    Remove-Item Env:MSBuildSDKsPath
-    if ($env:DOTNET_ROOT -and -not (Test-Path (Join-Path $env:DOTNET_ROOT 'shared\Microsoft.NETCore.App\9.*'))) { Remove-Item Env:DOTNET_ROOT }
+# MSBuildSDKsPath / DOTNET_ROOT left by another .NET install (e.g. scoop) make the dotnet on PATH load the wrong
+# SDK's build tasks. Ignore them unless they belong to the dotnet that will run (this affects only this script).
+$dotnetDir = Split-Path (Get-Command dotnet -ErrorAction Stop).Source
+foreach ($name in 'MSBuildSDKsPath', 'DOTNET_ROOT') {
+    $value = [Environment]::GetEnvironmentVariable($name)
+    if ($value -and -not $value.StartsWith($dotnetDir, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Warning "Ignoring $name ($value): it belongs to a different .NET install than $dotnetDir"
+        Remove-Item "Env:$name"
+    }
 }
 
 $rid = "win-$($Platform.ToLower())"

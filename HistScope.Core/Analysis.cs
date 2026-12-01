@@ -168,14 +168,20 @@ public static class SearchExtractor
 }
 
 public sealed record BrowsingSession(int Number, DateTime StartUtc, DateTime EndUtc, int Visits, int UserActions,
-                                     IReadOnlyList<(string Domain, int Visits)> TopDomains, string FirstId, string LastId)
+                                     IReadOnlyList<(string Domain, int Visits)> TopDomains, string FirstId, string LastId, int Strong = 0)
 {
     public TimeSpan Length => EndUtc - StartUtc;
 }
 
-public sealed record CategoryStat(string Category, int Visits, int UserActions, int Domains);
-public sealed record DomainStat(string Domain, string Category, int Visits, int UserActions, DateTime FirstUtc, DateTime LastUtc);
+public sealed record CategoryStat(string Category, int Visits, int UserActions, int Domains, int Strong = 0, double LowMinutes = 0, double HighMinutes = 0);
+public sealed record DomainStat(string Domain, string Category, int Visits, int UserActions, DateTime FirstUtc, DateTime LastUtc, int Strong = 0, double? Engagement = null);
 public sealed record DayStat(DateTime Date, int Visits, int UserActions, int OutsideHours);
+public sealed record AutomaticGroup(string Domain, string Url, string Reason, int Visits, DateTime FirstUtc, DateTime LastUtc, string FirstId);
+public sealed record ReferrerStat(string Source, int Visits, int Strong);
+public sealed record CoverageRow(string Account, string Browser, string Profile, DateTime? EarliestUtc, DateTime? LatestUtc, long VisitsInDatabase,
+                                 DateTime? LastClearedUtc, bool Chromium, bool StartsAfterPeriodStart);
+public sealed record NetworkResult(int Logs, int Entries, DateTime? FirstUtc, DateTime? LastUtc, int VisitsInWindow, int Corroborated,
+                                   Dictionary<string, (int InWindow, int Corroborated)> ByStrength, List<(string Domain, int Entries, string Category)> NoHistory);
 
 /// <summary>Everything the summary report shows, computed from a loaded collection.</summary>
 public sealed class AnalysisResult
@@ -200,13 +206,55 @@ public sealed class AnalysisResult
     public required Dictionary<string, string> CategoryById { get; init; }
     public int TermMatches { get; init; }
 
+    // ---- interpretation
+    /// <summary>The visits as presented in the summary (redacted records replaced by placeholders).</summary>
+    public required List<VisitRecord> Presented { get; init; }
+    public int Redacted { get; init; }
+    public required Dictionary<string, int> ByStrength { get; init; }
+    public required Dictionary<string, int> ByState { get; init; }
+    public required Dictionary<string, (int Visits, int Strong)> ByVia { get; init; }
+    public required List<ReferrerStat> Referrers { get; init; }
+    public required List<AutomaticGroup> Automatic { get; init; }
+    public double TimeLowMinutes { get; init; }
+    public double TimeHighMinutes { get; init; }
+    public double TimeLowOutsideMinutes { get; init; }
+    public double TimeHighOutsideMinutes { get; init; }
+    public required List<CoverageRow> Coverage { get; init; }
+    /// <summary>Days with at least 30 minutes signed in and unlocked, but no recorded browsing.</summary>
+    public required List<DateTime> SignedInNoHistory { get; init; }
+    /// <summary>Working days in the period, inside the history's date range, with no recorded browsing.</summary>
+    public required List<DateTime> WorkdaysNoHistory { get; init; }
+    public required List<(string Domain, double Seconds, int Plays, bool Video)> Media { get; init; }
+    public required List<EngagementEntry> Engagement { get; init; }
+    public NetworkResult? Network { get; init; }
+    public int TypedSearchesConfirmed { get; init; }
+
+    public const double LowCapMinutes = 1, HighCapMinutes = 10;
+    public const string RedactedCategory = "Redacted";
+
+    /// <summary>Visit records with the examiner's redactions applied: address, title and domain replaced.</summary>
+    public static List<VisitRecord> ApplyRedactions(LoadedCase c)
+    {
+        var red = c.Notes.RedactedIds();
+        if (red.Count == 0) return c.Visits;
+        return c.Visits.Select(v => !red.TryGetValue(v.Id, out var reason) ? v : new VisitRecord
+        {
+            Id = v.Id, Utc = v.Utc, Account = v.Account, Browser = v.Browser, Profile = v.Profile,
+            Url = $"[Redacted by examiner: {reason}]", Title = "[Redacted]", Nav = v.Nav, Init = v.Init, Origin = v.Origin,
+            Duration = v.Duration, Domain = "[redacted]", Match = [], FromId = v.FromId, FromUrl = "", ArrivedVia = "[Redacted]",
+            Presence = v.Presence, Automation = v.Automation, Strength = v.Strength, StrengthReason = v.StrengthReason, TypedSearch = "",
+        }).ToList();
+    }
+
     public static AnalysisResult Compute(LoadedCase c, AnalysisSettings s)
     {
         s.Validate();
         var cat = new Categorizer(s);
-        var visits = c.Visits.OrderBy(v => v.Utc).ToList();
-        var catById = visits.ToDictionary(v => v.Id, v => cat.Categorize(v.Domain, v.Url));
+        var redactedIds = c.Notes.RedactedIds();
+        var visits = ApplyRedactions(c).OrderBy(v => v.Utc).ToList();
+        var catById = visits.ToDictionary(v => v.Id, v => redactedIds.ContainsKey(v.Id) ? RedactedCategory : cat.Categorize(v.Domain, v.Url));
         bool User(VisitRecord v) => v.Init == "User action";
+        bool Strong(VisitRecord v) => v.Strength == Interpretation.Strong;
 
         var heat = new int[7, 24];
         foreach (var v in visits) heat[((int)v.Local.DayOfWeek + 6) % 7, v.Local.Hour]++;
@@ -214,25 +262,138 @@ public sealed class AnalysisResult
         var days = visits.GroupBy(v => v.Local.Date).OrderBy(g => g.Key)
             .Select(g => new DayStat(g.Key, g.Count(), g.Count(User), g.Count(v => !s.IsWorkingTime(v.Local)))).ToList();
 
+        // ---- estimated active time: each attributable visit counts until the next one, capped, and cut short
+        // when the workstation is locked, asleep or signed out.
+        var attributable = visits.Where(v => v.Strength != Interpretation.Weak).ToList();
+        var adverseStarts = c.Info.Presence.Where(p => Interpretation.IsAdverse(p.State))
+            .GroupBy(p => p.Account, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Select(p => p.StartUtc).Order().ToArray(), StringComparer.OrdinalIgnoreCase);
+        var lowBy = new Dictionary<string, double>();
+        var highBy = new Dictionary<string, double>();
+        double lowAll = 0, highAll = 0, lowOut = 0, highOut = 0;
+        for (int i = 0; i < attributable.Count; i++)
+        {
+            var v = attributable[i];
+            var gap = i + 1 < attributable.Count ? (attributable[i + 1].Utc - v.Utc).TotalMinutes : HighCapMinutes;
+            var high = Math.Min(gap, HighCapMinutes);
+            if (adverseStarts.TryGetValue(v.Account, out var starts))
+            {
+                var k = Array.BinarySearch(starts, v.Utc);
+                k = k < 0 ? ~k : k + 1;
+                if (k < starts.Length) high = Math.Min(high, (starts[k] - v.Utc).TotalMinutes);
+            }
+            high = Math.Max(0, high);
+            var low = Math.Min(Math.Min(gap, LowCapMinutes), high);
+            var key = catById[v.Id];
+            lowBy[key] = lowBy.GetValueOrDefault(key) + low;
+            highBy[key] = highBy.GetValueOrDefault(key) + high;
+            lowAll += low; highAll += high;
+            if (!s.IsWorkingTime(v.Local)) { lowOut += low; highOut += high; }
+        }
+
         var catStats = visits.GroupBy(v => catById[v.Id])
-            .Select(g => new CategoryStat(g.Key, g.Count(), g.Count(User), g.Select(v => v.Domain).Distinct().Count()))
+            .Select(g => new CategoryStat(g.Key, g.Count(), g.Count(User), g.Select(v => v.Domain).Distinct().Count(), g.Count(Strong),
+                                          Math.Round(lowBy.GetValueOrDefault(g.Key), 1), Math.Round(highBy.GetValueOrDefault(g.Key), 1)))
             .OrderByDescending(x => x.Visits).ThenBy(x => cat.Categories.ToList().IndexOf(x.Category)).ToList();
 
+        var engagement = c.Info.Sources.SelectMany(x => x.Extras.Engagement).GroupBy(e => e.Domain, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.OrderByDescending(e => e.Score ?? 0).First()).ToList();
+        var engByDomain = engagement.Where(e => e.Score is not null).ToDictionary(e => e.Domain, e => e.Score!.Value, StringComparer.OrdinalIgnoreCase);
+
         var domStats = visits.GroupBy(v => v.Domain.Length > 0 ? v.Domain : "(none)")
-            .Select(g => new DomainStat(g.Key, catById[g.First().Id], g.Count(), g.Count(User), g.First().Utc, g.Last().Utc))
+            .Select(g => new DomainStat(g.Key, catById[g.First().Id], g.Count(), g.Count(User), g.First().Utc, g.Last().Utc, g.Count(Strong),
+                                        engByDomain.TryGetValue(g.Key, out var sc) ? sc : null))
             .OrderByDescending(x => x.Visits).ThenBy(x => x.FirstUtc).ToList();
+
+        // ---- how pages were reached
+        static string ViaKind(VisitRecord v) => v.ArrivedVia switch
+        {
+            "" => "Not recorded",
+            "[Redacted]" => "Redacted",
+            var a when a.StartsWith("Search typed", StringComparison.Ordinal) || a == "Search from the address bar" => "Search typed in the address bar",
+            "Typed in the address bar" or "Address-bar suggestion" => "Typed address or address-bar suggestion",
+            "Bookmark" => "Bookmark",
+            var a when a.StartsWith("Opened from another application", StringComparison.Ordinal) => "Opened from another application",
+            var a when a.StartsWith("Opened in a new tab", StringComparison.Ordinal) => "Opened in a new tab from another page",
+            var a when a.StartsWith("Redirected", StringComparison.Ordinal) => "Redirected from another page",
+            var a when a.StartsWith("From ", StringComparison.Ordinal) && a.Contains(" search “", StringComparison.Ordinal) => "Link from search results",
+            var a when a.StartsWith("From ", StringComparison.Ordinal) || a.StartsWith("Referred", StringComparison.Ordinal) => "Link from another page",
+            "Embedded in another page" => "Embedded in another page",
+            var a when a.StartsWith("Reload", StringComparison.Ordinal) => "Reload or restored tab",
+            var a when a.StartsWith("Opened at start-up", StringComparison.Ordinal) || a == "Browser home page" => "Start-up or home page",
+            var a when a.StartsWith("Form submission", StringComparison.Ordinal) => "Form submission",
+            _ => "No referring page recorded",
+        };
+        var byVia = visits.GroupBy(ViaKind).ToDictionary(g => g.Key, g => (g.Count(), g.Count(Strong)));
+        var referrers = visits.Where(v => v.Init != "Redirect" && v.FromUrl.Length > 0 && !v.FromUrl.StartsWith('['))
+            .GroupBy(v => SearchExtractor.Find(Util.DomainOf(v.FromUrl), v.FromUrl) is { } q ? $"{q.Engine} search results" : Util.DomainOf(v.FromUrl))
+            .Where(g => g.Key.Length > 0)
+            .Select(g => new ReferrerStat(g.Key, g.Count(), g.Count(Strong))).OrderByDescending(r => r.Visits).Take(15).ToList();
+
+        var automatic = visits.Where(v => v.Automation.Length > 0)
+            .GroupBy(v => (v.Domain, Url: v.Url.Split('#')[0], Reason: v.Automation.StartsWith("Repeats", StringComparison.Ordinal) ? v.Automation : v.Automation))
+            .Select(g => new AutomaticGroup(g.Key.Domain, g.Key.Url, g.Key.Reason, g.Count(), g.Min(v => v.Utc), g.Max(v => v.Utc), g.OrderBy(v => v.Utc).First().Id))
+            .OrderByDescending(a => a.Visits).ToList();
+
+        // ---- coverage and gaps
+        var periodStart = c.Info.AllHistory ? (DateTime?)null : c.Info.StartUtc;
+        var coverage = c.Info.Sources.Select(x => new CoverageRow(x.Account, x.Browser, x.Profile, x.EarliestUtc, x.LatestUtc, x.VisitsInDatabase,
+                x.Extras.LastClearedUtc, x.Chromium, periodStart is { } ps && x.EarliestUtc is { } e && e > ps.AddDays(1))).ToList();
+        var visitDays = visits.Select(v => v.Local.Date).ToHashSet();
+        var signedDays = new Dictionary<DateTime, double>();
+        foreach (var p in c.Info.Presence.Where(p => p.State is Interpretation.SignedInUnlocked or Interpretation.SignedInLockUnknown))
+        {
+            var from = p.StartUtc < c.Info.StartUtc ? c.Info.StartUtc : p.StartUtc;
+            var to = p.EndUtc > c.Info.EndUtc ? c.Info.EndUtc : p.EndUtc;
+            for (var t = from; t < to;)
+            {
+                var localDay = Util.ToLocal(t).Date;
+                var next = DateTime.SpecifyKind(localDay.AddDays(1), DateTimeKind.Local).ToUniversalTime();
+                var segEnd = next < to ? next : to;
+                signedDays[localDay] = signedDays.GetValueOrDefault(localDay) + (segEnd - t).TotalMinutes;
+                t = segEnd;
+            }
+        }
+        var signedNoHistory = signedDays.Where(kv => kv.Value >= 30 && !visitDays.Contains(kv.Key)).Select(kv => kv.Key).Order().ToList();
+        var workdaysNoHistory = new List<DateTime>();
+        if (visits.Count > 0)
+        {
+            var first = (c.Info.AllHistory ? visits[0].Local : Util.ToLocal(c.Info.StartUtc)).Date;
+            var last = Util.ToLocal(c.Info.EndUtc < c.Info.CollectedUtc ? c.Info.EndUtc : c.Info.CollectedUtc).Date;
+            var historyStart = c.Info.Sources.Where(x => x.EarliestUtc is not null).Select(x => Util.ToLocal(x.EarliestUtc!.Value).Date).DefaultIfEmpty(first).Min();
+            var historyEnd = c.Info.Sources.Where(x => x.LatestUtc is not null).Select(x => Util.ToLocal(x.LatestUtc!.Value).Date).DefaultIfEmpty(last).Max();
+            if (historyStart > first) first = historyStart;
+            if (historyEnd < last) last = historyEnd;   // after the newest record, the history simply hasn't been written yet
+            for (var d = first; d <= last; d = d.AddDays(1))
+                if (s.Days.Contains(d.DayOfWeek) && !visitDays.Contains(d)) workdaysNoHistory.Add(d);
+        }
+
+        // ---- media playback
+        var media = c.Info.Sources.SelectMany(x => x.Extras.Media).GroupBy(m => m.Domain, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (g.Key, g.Sum(m => m.WatchSeconds), g.Count(), g.Any(m => m.Video))).OrderByDescending(m => m.Item2).ToList();
+
+        // ---- network log corroboration
+        NetworkResult? network = null;
+        if (c.Notes.NetworkLogs.Count > 0)
+        {
+            var entries = new List<NetEntry>();
+            foreach (var r in c.Notes.NetworkLogs)
+                try { entries.AddRange(NetworkLog.Load(c, r)); }
+                catch (IOException) { }
+            network = Corroborate(visits, entries, c.Notes.NetworkLogs.Count, c.Info.Clock.OffsetSeconds ?? 0, c.Info.ExcludeDomains, cat);
+        }
 
         // Sessions: consecutive visits with no gap longer than the configured gap.
         var sessions = new List<BrowsingSession>();
-        var gap = TimeSpan.FromMinutes(s.SessionGapMinutes);
+        var gapSpan = TimeSpan.FromMinutes(s.SessionGapMinutes);
         for (int i = 0; i < visits.Count;)
         {
             int j = i;
-            while (j + 1 < visits.Count && visits[j + 1].Utc - visits[j].Utc <= gap) j++;
+            while (j + 1 < visits.Count && visits[j + 1].Utc - visits[j].Utc <= gapSpan) j++;
             var part = visits.GetRange(i, j - i + 1);
             var top = part.GroupBy(v => v.Domain).Select(g => (g.Key, g.Count())).OrderByDescending(x => x.Item2).Take(3).ToList();
             sessions.Add(new BrowsingSession(sessions.Count + 1, part[0].Utc, part[^1].Utc, part.Count, part.Count(User),
-                                             top, part[0].Id, part[^1].Id));
+                                             top, part[0].Id, part[^1].Id, part.Count(Strong)));
             i = j + 1;
         }
 
@@ -242,7 +403,7 @@ public sealed class AnalysisResult
             UserActions = visits.Count(User),
             Undetermined = visits.Count(v => v.Init == "Undetermined"),
             RedirectOrAutomatic = visits.Count(v => v.Init is "Redirect" or "Automatic"),
-            Synced = visits.Count(v => v.Origin.StartsWith("Synced", StringComparison.Ordinal)),
+            Synced = visits.Count(v => v.Synced),
             OutsideHours = visits.Count(v => !s.IsWorkingTime(v.Local)),
             OutsideHoursUserActions = visits.Count(v => User(v) && !s.IsWorkingTime(v.Local)),
             FirstUtc = visits.Count > 0 ? visits[0].Utc : null,
@@ -250,6 +411,63 @@ public sealed class AnalysisResult
             WeekdayHour = heat, Days = days, Categories = catStats, Domains = domStats,
             Searches = SearchExtractor.Extract(visits), Sessions = sessions, CategoryById = catById,
             TermMatches = visits.Count(v => v.Match.Count > 0),
+            Presented = visits, Redacted = redactedIds.Count,
+            ByStrength = Interpretation.StrengthOrder.ToDictionary(k => k, k => visits.Count(v => v.Strength == k)),
+            ByState = visits.GroupBy(v => v.Presence).OrderBy(g => Array.IndexOf(Interpretation.StateOrder, g.Key) is var ix && ix < 0 ? 99 : ix)
+                            .ToDictionary(g => g.Key, g => g.Count()),
+            ByVia = byVia, Referrers = referrers, Automatic = automatic,
+            TimeLowMinutes = lowAll, TimeHighMinutes = highAll, TimeLowOutsideMinutes = lowOut, TimeHighOutsideMinutes = highOut,
+            Coverage = coverage, SignedInNoHistory = signedNoHistory, WorkdaysNoHistory = workdaysNoHistory,
+            Media = media, Engagement = engagement.OrderByDescending(e => e.Score ?? 0).ToList(), Network = network,
+            TypedSearchesConfirmed = visits.Count(v => v.ArrivedVia.StartsWith("Search typed", StringComparison.Ordinal)),
         };
+    }
+
+    /// <summary>The part of a domain used to match browser visits with network records (the last two labels,
+    /// or three for names like example.co.uk).</summary>
+    internal static string BaseDomain(string d)
+    {
+        var parts = d.Split('.');
+        if (parts.Length <= 2) return d;
+        var take = parts[^1].Length == 2 && parts[^2].Length <= 3 ? 3 : 2;
+        return string.Join('.', parts[^Math.Min(take, parts.Length)..]);
+    }
+
+    private static NetworkResult Corroborate(List<VisitRecord> visits, List<NetEntry> entries, int logs, double clockOffsetSeconds,
+                                             List<string> exclude, Categorizer cat)
+    {
+        entries = entries.Where(e => exclude.Count == 0 || !Util.DomainMatches(e.Domain, exclude)).OrderBy(e => e.Utc).ToList();
+        if (entries.Count == 0)
+            return new NetworkResult(logs, 0, null, null, 0, 0, [], []);
+        var first = entries[0].Utc;
+        var last = entries[^1].Utc;
+        var index = entries.GroupBy(e => BaseDomain(e.Domain)).ToDictionary(g => g.Key, g => g.Select(e => e.Utc).ToArray());
+        var window = TimeSpan.FromMinutes(2);
+        var offset = TimeSpan.FromSeconds(clockOffsetSeconds);   // browser times come from the target's clock
+        var byStrength = new Dictionary<string, (int, int)>();
+        int inWindow = 0, corroborated = 0;
+        var visitedBases = new HashSet<string>();
+        foreach (var v in visits.Where(v => !v.Synced && v.Domain.Length > 0 && v.Domain != "[redacted]"))
+        {
+            var real = v.Utc - offset;
+            if (real < first - window || real > last + window) continue;
+            inWindow++;
+            var b = BaseDomain(v.Domain);
+            visitedBases.Add(b);
+            var hit = false;
+            if (index.TryGetValue(b, out var times))
+            {
+                var k = Array.BinarySearch(times, real - window);
+                k = k < 0 ? ~k : k;
+                hit = k < times.Length && times[k] <= real + window;
+            }
+            if (hit) corroborated++;
+            var (n, h) = byStrength.GetValueOrDefault(v.Strength);
+            byStrength[v.Strength] = (n + 1, h + (hit ? 1 : 0));
+        }
+        var noHistory = entries.GroupBy(e => BaseDomain(e.Domain)).Where(g => !visitedBases.Contains(g.Key))
+            .Select(g => (g.Key, g.Count(), g.Select(e => e.Category).FirstOrDefault(x => x.Length > 0) is { } c0 ? c0 : cat.Categorize(g.Key, "")))
+            .OrderByDescending(x => x.Item2).Take(20).ToList();
+        return new NetworkResult(logs, entries.Count, first, last, inWindow, corroborated, byStrength, noHistory);
     }
 }

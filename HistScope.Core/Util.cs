@@ -110,6 +110,16 @@ internal static class Util
 
     public static string N0(long n) => n.ToString("N0", Inv);
     public static string Dur(double d) => d.ToString("0.0", Inv);
+
+    /// <summary>A readable length of time: "45 s", "12 min", "3 h 05 min", "2 days 4 h".</summary>
+    public static string Span(TimeSpan t) =>
+        t.TotalSeconds < 60 ? $"{Math.Round(t.TotalSeconds):0} s"
+        : t.TotalHours < 1 ? $"{Math.Round(t.TotalMinutes):0} min"
+        : t.TotalDays < 1 ? $"{(int)t.TotalHours} h {t.Minutes:00} min"
+        : $"{(int)t.TotalDays} day{((int)t.TotalDays == 1 ? "" : "s")} {t.Hours} h";
+
+    /// <summary>"+05:30" style offset from minutes.</summary>
+    public static string Offset(int minutes) => $"{(minutes < 0 ? "-" : "+")}{Math.Abs(minutes) / 60:00}:{Math.Abs(minutes) % 60:00}";
 }
 
 public static class Lists

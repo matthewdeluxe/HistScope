@@ -128,6 +128,19 @@
                         </StackPanel>
                     </Expander>
 
+                    <!-- Workstation context -->
+                    <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Workstation records (sign-in, lock, downloads)">
+                        <StackPanel Spacing="10">
+                            <CheckBox x:Name="EventLogsBox" IsChecked="True" Content="Read the target's Windows event logs (sign-in, lock, sleep, start-up)" />
+                            <TextBlock Style="{StaticResource Hint}" Text="Shows whether the workstation was signed in, locked or asleep when each page loaded. Visits recorded while it was locked or signed out are rated weak." />
+                            <TextBox x:Name="EventFilesBox" Header="Exported event logs (optional)" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48"
+                                     PlaceholderText="Paths to .evtx or .xml files exported from the target, one per line" />
+                            <TextBlock Style="{StaticResource Hint}" Text="Use when the target's logs can't be read directly, e.g. a disk image without its Windows folder. Files are copied into the evidence folder and hashed." />
+                            <CheckBox x:Name="DownloadCheckBox" IsChecked="True" Content="Check whether downloaded files are still on the target" />
+                            <TextBlock Style="{StaticResource Hint}" Text="Records each file's size, SHA-256 and Windows download mark. File contents are not copied." />
+                        </StackPanel>
+                    </Expander>
+
                     <!-- Output -->
                     <Border Style="{StaticResource Card}">
                         <Grid ColumnSpacing="8">

@@ -37,7 +37,8 @@ internal sealed class CaseContext
 
     /// <summary>Stream-copies src to dst while hashing, verifies the copy, re-hashes the source to detect
     /// a live (changing) file, and marks the evidence copy read-only.</summary>
-    public ManifestEntry CopyWithHash(string src, string dst)
+    /// <param name="quiet">On failure, log it but don't add it to the report's error list (the caller has a fallback).</param>
+    public ManifestEntry CopyWithHash(string src, string dst, bool quiet = false)
     {
         var rec = new ManifestEntry { Source = src, EvidenceCopy = Path.GetRelativePath(Dir, dst) };
         try
@@ -72,11 +73,25 @@ internal sealed class CaseContext
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             rec.Error = $"{e.GetType().Name}: {e.Message}";
-            Errors.Add($"Could not copy {src}: {rec.Error}");
-            Log($"ERROR copying {src}: {rec.Error}");
+            try { if (File.Exists(dst) && new FileInfo(dst).Length == 0) File.Delete(dst); } catch (IOException) { }
+            if (!quiet) Errors.Add($"Could not copy {src}: {rec.Error}");
+            Log($"{(quiet ? "NOTE" : "ERROR")} copying {src}: {rec.Error}");
         }
-        Manifest.Add(rec);
+        if (!quiet || rec.Error is null) Manifest.Add(rec);
         return rec;
+    }
+
+    /// <summary>Records a file HistScope created as evidence (e.g. the output of a live event-log query).</summary>
+    public void AddGenerated(string description, string path)
+    {
+        var h = Util.Sha256File(path);
+        File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
+        Manifest.Add(new ManifestEntry
+        {
+            Source = description, EvidenceCopy = Path.GetRelativePath(Dir, path), Size = new FileInfo(path).Length,
+            SourceModifiedUtc = Util.Iso(DateTime.UtcNow), Sha256 = h, CopyVerified = true, SourceUnchanged = true,
+        });
+        Log($"ACQUIRED {description} -> {Path.GetRelativePath(Dir, path)} sha256={h}");
     }
 
     /// <summary>Acquires a SQLite database plus its -wal/-journal companions and returns a disposable,

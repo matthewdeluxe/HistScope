@@ -161,6 +161,12 @@ public sealed partial class MainWindow : Window
         o.Purpose = PurposeBox.Text.Trim().Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
         o.Terms = Lists.Split(TermsBox.Text);
         o.ExcludeDomains = Lists.Split(ExcludeBox.Text);
+        o.ReadEventLogs = EventLogsBox.IsChecked == true;
+        o.CheckDownloads = DownloadCheckBox.IsChecked == true;
+        o.EventLogFiles = EventFilesBox.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                                            .Select(p => p.Trim('"')).ToList();
+        foreach (var f in o.EventLogFiles)
+            if (!File.Exists(f)) { error = $"Exported event log not found: {f}"; return null; }
         o.OutDir = string.IsNullOrWhiteSpace(OutputBox.Text) ? "HistScope Cases" : OutputBox.Text.Trim();
         return o;
     }

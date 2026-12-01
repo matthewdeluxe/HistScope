@@ -4,11 +4,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>HistScope.Core</RootNamespace>
-    <Version>2.2.0</Version>
+    <Version>2.3.0</Version>
     <DebugType>embedded</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.23" />
+    <PackageReference Include="System.Diagnostics.EventLog" Version="9.0.0" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="ReportTemplate.html" LogicalName="HistScope.ReportTemplate.html" />

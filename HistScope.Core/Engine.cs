@@ -9,7 +9,7 @@ namespace HistScope.Core;
 /// <summary>Runs a complete collection: acquire, parse, scope, and write the case folder.</summary>
 public static class Engine
 {
-    public const string Version = "2.2.0";
+    public const string Version = "2.3.0";
 
     private static readonly HashSet<string> SkipProfiles =
         new(StringComparer.OrdinalIgnoreCase) { "public", "default", "default user", "all users", "defaultapppool" };
@@ -80,17 +80,45 @@ public static class Engine
         cx.Log($"SCOPE {Util.Iso(start)}Z to {Util.Iso(end)}Z users={(o.AllUsers ? "ALL" : string.Join(",", o.Users))} " +
                $"terms=[{string.Join(", ", terms.Select(t => $"'{t}'"))}] exclusions={exclude.Count} rule(s)");
 
-        var (visits, downloads, sources, target, accounts) = Collect(o, cx, start, end);
+        var tool = TargetChecks.Tool();
+        cx.Log($"TOOL {tool.Executable} sha256={tool.Sha256} engine={tool.EngineSha256}");
+        var (root, _) = ResolveRoot(o);
+        var clock = TargetChecks.Clock(o, root);
+        cx.Log($"CLOCK {clock.Method}: offset={(clock.OffsetSeconds is { } off ? off.ToString("0.0", Util.Inv) + "s" : "unknown")} " +
+               $"target_utc_offset={(clock.TargetUtcOffsetMinutes is { } z ? Util.Offset(z) : "unknown")}");
+
+        var (visits, downloads, sources, target, accounts) = Collect(o, cx, start, end, exclude);
         var withheld = ApplyScope(ref visits, ref downloads, terms, exclude);
         cx.Log($"IN SCOPE {visits.Count} visits, {downloads.Count} downloads; {withheld} withheld by exclusion rules");
+
+        // ---- workstation state and interpretation
+        EventLogSummary logSummary;
+        List<PresenceInterval> presence = [];
+        if (OperatingSystem.IsWindows())
+        {
+            var logs = EventLogs.Collect(cx, o, root, start, end);
+            logSummary = logs.Summary;
+            presence = Interpretation.BuildPresence(logs.Events, accounts, logSummary);
+            foreach (var tc in logs.Events.Where(e => e.Kind == SysKind.TimeChange && e.Utc >= start && e.Utc < end))
+                clock.Note += (clock.Note.Length > 0 ? " " : "") + $"The system time was changed at {Util.Iso(tc.Utc)} UTC ({tc.Detail}).";
+            cx.Log($"PRESENCE {logSummary.Status}: {presence.Count} interval(s) for {accounts.Count} account(s); lock events recorded={logSummary.LockEventsRecorded}");
+        }
+        else logSummary = new EventLogSummary { Status = "Not available", Note = "Event logs can only be read on Windows." };
+        Interpretation.Apply(visits, sources, presence, logSummary, exclude);
+        cx.Log($"INTERPRETATION {visits.Count(v => v.Strength == Interpretation.Strong)} strong, {visits.Count(v => v.Strength == Interpretation.Moderate)} moderate, " +
+               $"{visits.Count(v => v.Strength == Interpretation.Weak)} weak; {visits.Count(v => v.Automation.Length > 0)} automatic/repeating");
+        if (o.CheckDownloads) TargetChecks.CheckDownloads(cx, o, root, downloads);
+
+        SqliteConnection.ClearAllPools();
+        try { Directory.Delete(cx.Working, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        cx.Log("Working copies deleted; evidence copies retained read-only");
 
         // ---- outputs
         WriteCsvJson(cx, visits, downloads);
         File.WriteAllText(Path.Combine(cx.Dir, "evidence_manifest.json"), ManifestJson(cx.Manifest), new UTF8Encoding(false));
         var meta = new ReportMeta(reference, caseId.Length == 0, target, accounts, start, end, periodLabel, terms, exclude,
                                   DateTime.UtcNow, op, ws);
-        var report = ReportBuilder.Build(cx, o, meta, visits, downloads, sources, withheld);
-        CaseFile.Write(cx.Dir, new CaseInfo
+        var info = new CaseInfo
         {
             Reference = reference, ReferenceAssigned = caseId.Length == 0, Subject = o.Subject.Trim(), Examiner = o.Examiner.Trim(),
             Authorization = o.Authorization.Trim(), Purpose = o.Purpose.Trim(), Target = target, Accounts = accounts,
@@ -99,13 +127,18 @@ public static class Engine
             Sources = sources.Select(s => new CaseSource
             {
                 Account = s.Account, Browser = s.Browser, Profile = s.Profile, SignedIn = s.SignedIn,
-                Visits = s.Visits, Downloads = s.Downloads, Status = s.Status,
+                Visits = s.Visits, Downloads = s.Downloads, Status = s.Status, Chromium = s.Chromium,
+                EarliestUtc = s.EarliestUtc, LatestUtc = s.LatestUtc, VisitsInDatabase = s.VisitsInDatabase, Extras = s.Extras,
             }).ToList(),
-            Errors = [.. cx.Errors],
-            EvidenceFiles = cx.Manifest.Count(m => m.Error is null),
-            EvidenceVerified = cx.Manifest.Count(m => m.CopyVerified == true),
-            RecordsReport = Path.GetFileName(report),
-        });
+            Tool = tool, Clock = clock, EventLogs = logSummary, Presence = presence,
+            ExaminerUtcOffsetMinutes = (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes,
+        };
+        var report = ReportBuilder.Build(cx, o, meta, visits, downloads, sources, withheld, info);
+        info.Errors = [.. cx.Errors];
+        info.EvidenceFiles = cx.Manifest.Count(m => m.Error is null);
+        info.EvidenceVerified = cx.Manifest.Count(m => m.CopyVerified == true);
+        info.RecordsReport = Path.GetFileName(report);
+        CaseFile.Write(cx.Dir, info);
 
         var sb = new StringBuilder();
         foreach (var name in new[] { Path.GetFileName(report), "visits.csv", "downloads.csv", "records.json", "evidence_manifest.json", "case.json" })
@@ -129,8 +162,9 @@ public static class Engine
 
     // ------------------------------------------------------------ collection
     private static (List<Visit>, List<Download>, List<SourceInfo>, string, List<string>) Collect(
-        CollectionOptions o, CaseContext cx, DateTime start, DateTime end)
+        CollectionOptions o, CaseContext cx, DateTime start, DateTime end, List<string> exclude)
     {
+        bool Excluded(string domain) => exclude.Count > 0 && Util.DomainMatches(domain, exclude);
         var (root, targetDesc) = ResolveRoot(o);
         cx.Log($"TARGET {targetDesc} -> {root}");
         if (!Directory.Exists(root))
@@ -191,7 +225,7 @@ public static class Engine
                 var destRel = Path.Combine(Util.SafeName(acctName), Util.SafeName(browser), Util.SafeName(Path.GetFileName(prof.Dir)));
                 var src = new SourceInfo
                 {
-                    Account = acctName, Browser = browser, Profile = prof.Name, ProfileDir = prof.Dir, SignedIn = prof.SignedIn,
+                    Account = acctName, Browser = browser, Profile = prof.Name, ProfileDir = prof.Dir, SignedIn = prof.SignedIn, Chromium = chromium,
                 };
                 sources.Add(src);
                 var work = cx.AcquireDb(db, destRel);
@@ -199,12 +233,15 @@ public static class Engine
                 var ctx = new RecordContext(acctName, browser, prof.Name, prof.SignedIn);
                 try
                 {
-                    var (v, dl) = chromium ? Browsers.ParseChromium(work, start, end, ctx) : Browsers.ParseGecko(work, start, end, ctx);
-                    src.Visits = v.Count;
-                    src.Downloads = dl.Count;
-                    cx.Log($"PARSED {browser} / {prof.Name} ({acctName}): {v.Count} visits, {dl.Count} downloads in scope");
-                    visits.AddRange(v);
-                    downloads.AddRange(dl);
+                    var p = chromium ? Browsers.ParseChromium(work, start, end, ctx, prof.Dir) : Browsers.ParseGecko(work, start, end, ctx, prof.Dir);
+                    src.Visits = p.Visits.Count;
+                    src.Downloads = p.Downloads.Count;
+                    (src.EarliestUtc, src.LatestUtc, src.VisitsInDatabase) = (p.Earliest, p.Latest, p.Count);
+                    src.Extras.TypedSearches = p.TypedSearches;
+                    cx.Log($"PARSED {browser} / {prof.Name} ({acctName}): {p.Visits.Count} visits, {p.Downloads.Count} downloads in scope; " +
+                           $"database holds {p.Count} visits from {(p.Earliest is { } e0 ? Util.Iso(e0) : "-")} to {(p.Latest is { } e1 ? Util.Iso(e1) : "-")} UTC");
+                    visits.AddRange(p.Visits);
+                    downloads.AddRange(p.Downloads);
                 }
                 catch (SqliteException e)
                 {
@@ -212,13 +249,31 @@ public static class Engine
                     cx.Log($"ERROR parsing {db}: {e.Message}");
                     src.Status = $"Parse error: {e.Message}";
                 }
+
+                // Settings and secondary databases that help interpret the history.
+                try
+                {
+                    if (chromium)
+                    {
+                        ProfileArtifacts.ReadChromium(cx, prof.Dir, destRel, src.Extras, Excluded);
+                        var media = Path.Combine(prof.Dir, "Media History");
+                        if (File.Exists(media) && cx.AcquireDb(media, destRel) is { } mw)
+                            ProfileArtifacts.ReadMediaHistory(mw, start, end, src.Extras, Excluded);
+                        else src.Extras.MediaHistoryStatus = "Not present (recent browser versions no longer keep it)";
+                    }
+                    else ProfileArtifacts.ReadGecko(cx, prof.Dir, destRel, src.Extras);
+                    cx.Log($"PROFILE {browser} / {prof.Name}: start-up = {src.Extras.StartupSetting}; {src.Extras.Extensions.Count} extension(s); " +
+                           $"last cleared = {(src.Extras.LastClearedUtc is { } lc ? Util.Iso(lc) + " UTC" : "not recorded")}");
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or SqliteException or System.Text.Json.JsonException)
+                {
+                    src.Extras.Notes.Add($"Profile settings could not be fully read: {e.Message}");
+                    cx.Log($"WARNING reading profile settings for {browser} / {prof.Name}: {e.Message}");
+                }
             }
             if (found.Count == 0) cx.Log($"No supported browser profiles found for {acctName}");
         }
 
-        SqliteConnection.ClearAllPools();
-        try { Directory.Delete(cx.Working, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        cx.Log("Working copies deleted; evidence copies retained read-only");
         return (visits, downloads, sources, targetDesc, accounts.Select(a => Path.GetFileName(a)).ToList());
     }
 
@@ -264,19 +319,26 @@ public static class Engine
         var sb = new StringBuilder();
         sb.Append(Csv(["Record", "Local time", "UTC time", "Windows account", "Browser", "Profile", "Signed-in account",
                        "Domain", "URL", "Title", "Navigation (as recorded)", "Initiation", "Origin", "Duration (s)",
-                       "URL total visits", "URL typed count", "Scope terms matched"]));
+                       "URL total visits", "URL typed count", "Scope terms matched",
+                       "Arrived via", "Referring record", "Referring URL", "Workstation state", "Automatic / repeating",
+                       "Evidence strength", "Why", "Typed search term"]));
         foreach (var v in visits)
             sb.Append(Csv([v.Id, Util.LocalStr(v.When), Util.Iso(v.When), v.Ctx.Account, v.Ctx.Browser, v.Ctx.Profile,
                            v.Ctx.SignedIn, v.Domain, v.Url, v.Title, v.Nav, v.Init, v.Origin, v.Duration, v.VisitCount,
-                           v.TypedCount, string.Join("; ", v.Match)]));
+                           v.TypedCount, string.Join("; ", v.Match),
+                           v.ArrivedVia, v.FromId, v.FromUrl, v.Presence, v.Automation, v.Strength, v.StrengthReason, v.TypedSearch]));
         File.WriteAllText(Path.Combine(cx.Dir, "visits.csv"), sb.ToString(), bom);
 
         sb.Clear();
         sb.Append(Csv(["Record", "Local time", "UTC time", "Windows account", "Browser", "Profile", "Saved as",
-                       "Download URL", "From page", "Size (bytes)", "State", "MIME type", "Scope terms matched"]));
+                       "Download URL", "From page", "Size (bytes)", "State", "MIME type", "Scope terms matched",
+                       "Opened from browser", "Browser warning", "File on target now", "Size now (bytes)", "SHA-256 now",
+                       "Zone (Mark of the Web)", "Zone host URL", "Zone referrer URL"]));
         foreach (var d in downloads)
             sb.Append(Csv([d.Id, Util.LocalStr(d.When), Util.Iso(d.When), d.Ctx.Account, d.Ctx.Browser, d.Ctx.Profile,
-                           d.File, d.Url, d.Page, d.Size, d.State, d.Mime, string.Join("; ", d.Match)]));
+                           d.File, d.Url, d.Page, d.Size, d.State, d.Mime, string.Join("; ", d.Match),
+                           d.Opened switch { true => "Yes", false => "No", null => "" }, d.Danger, d.FileNow, d.SizeNow, d.Sha256,
+                           d.ZoneId, d.ZoneHostUrl, d.ZoneReferrer]));
         File.WriteAllText(Path.Combine(cx.Dir, "downloads.csv"), sb.ToString(), bom);
 
         using var fs = File.Create(Path.Combine(cx.Dir, "records.json"));
@@ -290,6 +352,10 @@ public static class Engine
             w.WriteString("url", v.Url); w.WriteString("title", v.Title); w.WriteString("nav", v.Nav);
             w.WriteString("init", v.Init); w.WriteString("origin", v.Origin); w.WriteNumber("dur", v.Duration);
             w.WriteNumber("vcount", v.VisitCount); w.WriteNumber("tcount", v.TypedCount);
+            w.WriteString("arrived_via", v.ArrivedVia); w.WriteString("from_id", v.FromId); w.WriteString("from_url", v.FromUrl);
+            w.WriteString("presence", v.Presence); w.WriteString("automation", v.Automation);
+            w.WriteString("strength", v.Strength); w.WriteString("strength_reason", v.StrengthReason);
+            w.WriteString("typed_search", v.TypedSearch);
             Tail(w, v.Domain, v.Match, v.Id, v.When);
             w.WriteEndObject();
         }
@@ -301,6 +367,11 @@ public static class Engine
             Ctx(w, d.Ctx);
             w.WriteString("file", d.File); w.WriteString("url", d.Url); w.WriteString("page", d.Page);
             w.WriteNumber("size", d.Size); w.WriteString("state", d.State); w.WriteString("mime", d.Mime);
+            if (d.Opened is { } op) w.WriteBoolean("opened", op); else w.WriteNull("opened");
+            w.WriteString("danger", d.Danger); w.WriteString("file_now", d.FileNow);
+            if (d.SizeNow is { } sn) w.WriteNumber("size_now", sn); else w.WriteNull("size_now");
+            w.WriteString("sha256", d.Sha256); w.WriteString("zone_id", d.ZoneId);
+            w.WriteString("zone_host_url", d.ZoneHostUrl); w.WriteString("zone_referrer", d.ZoneReferrer);
             Tail(w, d.Domain, d.Match, d.Id, d.When);
             w.WriteEndObject();
         }
