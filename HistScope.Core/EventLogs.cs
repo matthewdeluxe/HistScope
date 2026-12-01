@@ -173,7 +173,7 @@ internal static class EventLogs
     {
         // Oldest and newest record in the whole log: how far back the log reaches.
         DateTime? first = Edge(path, type, session, reverse: false), last = Edge(path, type, session, reverse: true);
-        var q = new EventLogQuery(path, type, XPath(ids, from, to)) { Session = session };
+        var q = Query(path, type, XPath(ids, from, to), session, reverse: false);
         var list = new List<SysEvent>();
         StringBuilder? saved = saveTo is null ? null : new StringBuilder("<Events>\n");
         using (var reader = new EventLogReader(q))
@@ -196,9 +196,19 @@ internal static class EventLogs
 
     private static DateTime? Edge(string path, PathType type, EventLogSession? session, bool reverse)
     {
-        using var reader = new EventLogReader(new EventLogQuery(path, type) { Session = session, ReverseDirection = reverse });
+        using var reader = new EventLogReader(Query(path, type, null, session, reverse));
         using var rec = reader.ReadEvent();
         return rec?.TimeCreated?.ToUniversalTime();
+    }
+
+    /// <summary>Builds a query. The session is set only when there is one: an explicit null session (rather than the
+    /// default local session) makes EventLogReader throw a NullReferenceException.</summary>
+    private static EventLogQuery Query(string path, PathType type, string? xpath, EventLogSession? session, bool reverse)
+    {
+        var q = xpath is null ? new EventLogQuery(path, type) : new EventLogQuery(path, type, xpath);
+        if (session is not null) q.Session = session;
+        q.ReverseDirection = reverse;
+        return q;
     }
 
     /// <summary>Events exported as XML (wevtutil qe /f:xml, or Event Viewer "Save as XML"): a sequence of &lt;Event&gt; elements.</summary>

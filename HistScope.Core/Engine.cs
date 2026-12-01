@@ -96,7 +96,18 @@ public static class Engine
         List<PresenceInterval> presence = [];
         if (OperatingSystem.IsWindows())
         {
-            var logs = EventLogs.Collect(cx, o, root, start, end);
+            EventLogs.Result logs;
+            try { logs = EventLogs.Collect(cx, o, root, start, end); }
+            catch (Exception e)
+            {
+                // Event logs add context; a problem reading them must never cost the browser history.
+                cx.Errors.Add($"Windows event logs could not be read: {e.Message}");
+                cx.Log($"ERROR reading event logs: {e}");
+                logs = new EventLogs.Result([], new EventLogSummary
+                {
+                    Status = "Not available", Note = $"The event logs could not be read ({e.Message}), so the workstation state at the time of each visit is unknown.",
+                });
+            }
             logSummary = logs.Summary;
             presence = Interpretation.BuildPresence(logs.Events, accounts, logSummary);
             foreach (var tc in logs.Events.Where(e => e.Kind == SysKind.TimeChange && e.Utc >= start && e.Utc < end))
